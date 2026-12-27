@@ -3,7 +3,7 @@ import 'engine_types.dart';
 
 EngineService createEngines() => PreviewEngines();
 
-class PreviewEngines implements EngineService {
+class PreviewEngines extends EngineService {
   @override
   bool get nativeSupported => false;
   @override
@@ -14,6 +14,7 @@ class PreviewEngines implements EngineService {
     GameRecord record, {
     int? ply,
     int depth = 14,
+    int lines = 3,
   }) async =>
       terminalEvaluation(record.position(ply)) ??
       (throw UnsupportedError(

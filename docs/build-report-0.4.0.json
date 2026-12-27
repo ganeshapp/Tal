@@ -1,0 +1,75 @@
+{
+  "app": "Tal",
+  "version": "0.4.0+5",
+  "verified_at": "2026-12-27T17:20:12.932060+09:00",
+  "repository": "https://github.com/ganeshapp/Tal",
+  "release": "https://github.com/ganeshapp/Tal/releases/tag/v0.4.0",
+  "artifacts": {
+    "android": {
+      "platform": "ARM64, Android API 24+",
+      "apk": {
+        "path": "build/release/Tal-0.4.0-android-arm64.apk",
+        "bytes": 234465518,
+        "sha256": "978e0afd2f2fe19df9e1b2cae9da52052ef76cc58f168231a31287958644366f"
+      },
+      "application_id": "io.github.ganeshapp.tal",
+      "version_name": "0.4.0",
+      "version_code": 2005,
+      "signing": "Release key b0310f6c1c7866dcefab6f7eedf0b6a948b844a60202008f25848fd5d1a613f7 with the lineage of the earlier debug key 993f597526243a6eafc587579b30b0203572fb1dc5e637dbea7c42361cc50e6c; Android 8 and older see the earlier key",
+      "update_test": "Installed over a 0.3.1 build with version code 2004 and the same debug key on an Android API 36 ARM64 emulator; the unfinished game was kept and could be continued"
+    },
+    "macos": {
+      "platform": "Apple Silicon (ARM64), macOS 12+",
+      "dmg": {
+        "path": "build/release/Tal-0.4.0-arm64.dmg",
+        "bytes": 184497095,
+        "sha256": "87db59f2ca97c267e6830a1b252318106df77713f6e1aaf74704e40c50e20e50"
+      },
+      "application_id": "io.github.ganeshapp.tal",
+      "bundle_version": "0.4.0 (5)",
+      "signing": "Ad-hoc signed; not notarized; codesign --verify --deep --strict passed",
+      "dmg_integrity": "hdiutil verify passed"
+    },
+    "build_assets": {
+      "unchanged_from": "0.3.0",
+      "manifest": "tool/build_assets_manifest.json"
+    }
+  },
+  "verification": {
+    "automated_tests_passed": 90,
+    "automated_tests_skipped": 0,
+    "static_analysis": "No issues found",
+    "review_validation": "tool/review_validation_test.dart passed with native Stockfish at four screen sizes",
+    "android_native_integration": "Maia, Stockfish and concurrent requests passed on the emulator",
+    "android_board_integration": {
+      "passed": true,
+      "frames": 85,
+      "build_p95_ms": 3.096,
+      "raster_p95_ms": 37.621,
+      "environment": "Flutter debug build on an emulator without a window; not a measure of phone performance"
+    },
+    "time_blocked_by_a_move_ms": {
+      "environment": "Release build, Apple M2, median of 5 moves",
+      "0.3.1": {
+        "no saved games, move 1": 8.0,
+        "no saved games, move 60": 128.4,
+        "300 saved games, move 1": 84.6,
+        "300 saved games, move 60": 181.3
+      },
+      "0.4.0": {
+        "no saved games, move 1": 0.2,
+        "no saved games, move 60": 0.8,
+        "300 saved games, move 1": 0.9,
+        "300 saved games, move 60": 0.7
+      }
+    },
+    "backup": "Saved, app data cleared, restored: both games and the puzzle attempt returned (Android emulator)",
+    "tal_positions": "All 16 games replay legally; every key move and its judgement checked with Stockfish 18"
+  },
+  "limits": [
+    "Not played on a physical phone",
+    "Sounds were not judged by ear",
+    "The replies people choose are predicted by Maia, not counted",
+    "iOS and browser native engine support remain unvalidated"
+  ]
+}

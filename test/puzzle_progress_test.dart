@@ -90,9 +90,15 @@ void main() {
       expect(progress.rating.count, 0);
       progress.stormBests[5] = 12;
       progress.offset = 200;
+      // Attempts are kept in their own files, one for each month.
       final loaded = PuzzleProgress.fromJson(
         jsonDecode(jsonEncode(progress.toJson())),
       );
+      expect(loaded.attempts, isEmpty);
+      loaded.attempts.addAll([
+        for (final a in progress.attempts)
+          PuzzleAttempt.fromJson(jsonDecode(jsonEncode(a.toJson()))),
+      ]);
       expect(loaded.exposed, {'a'});
       expect(loaded.attempts.length, 2);
       expect(loaded.stormBests[3], 0);

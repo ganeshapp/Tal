@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../core/chess.dart';
 import '../theme.dart';
+import 'chess_board.dart';
 
 const reviewLabels = [
   'Book',
@@ -26,14 +27,29 @@ const reviewSymbols = {
   'Blunder': '??',
   'Miss': '×',
 };
-Color reviewColor(String label) => switch (label) {
-  'Book' => const Color(0xFF7A6550),
-  'Brilliant' => const Color(0xFF078B91),
-  'Great' => const Color(0xFF397EBA),
-  'Inaccuracy' => const Color(0xFFB58A19),
-  'Mistake' => const Color(0xFFD37C2D),
-  'Blunder' || 'Miss' => const Color(0xFFBB4642),
-  _ => forest,
+
+/// For text; the shades follow the background.
+Color reviewColor(String label) {
+  final dark = palette.brightness == Brightness.dark;
+  return switch (label) {
+    'Book' => Color(dark ? 0xFFC3A98C : 0xFF7A6550),
+    'Brilliant' => Color(dark ? 0xFF3FC3C9 : 0xFF067A80),
+    'Great' => Color(dark ? 0xFF7DB5E6 : 0xFF2F6FA8),
+    'Inaccuracy' => Color(dark ? 0xFFDDB64A : 0xFF8F6A0A),
+    'Mistake' => Color(dark ? 0xFFEB9C55 : 0xFFB35F17),
+    'Blunder' || 'Miss' => bad,
+    _ => good,
+  };
+}
+
+/// For a badge with white text on the board, the same in both appearances.
+Color reviewBadge(String label) => switch (label) {
+  'Brilliant' => const Color(0xFF067A80),
+  'Great' => const Color(0xFF2F6FA8),
+  'Inaccuracy' => const Color(0xFFB07F12),
+  'Mistake' => const Color(0xFFC96A1B),
+  'Blunder' || 'Miss' => const Color(0xFFB53A35),
+  _ => const Color(0xFF3E7D3A),
 };
 String evaluationText(int? cp, [int? mate]) =>
     cp == null
@@ -46,16 +62,19 @@ String evaluationText(int? cp, [int? mate]) =>
         ? (cp > 0 ? 'M' : '−M')
         : '${cp >= 0 ? '+' : ''}${(cp / 100).toStringAsFixed(1)}';
 
+/// A thin line across the board: the lighter part is White's winning chances.
+/// It starts on the side of the person playing.
 class EvaluationBar extends StatelessWidget {
   final int? cp, mate;
-  final bool flipped;
-  final bool loading;
+  final bool flipped, loading;
+  final double thickness;
   const EvaluationBar({
     super.key,
     this.cp,
     this.mate,
     this.flipped = false,
     this.loading = false,
+    this.thickness = 6,
   });
   @override
   Widget build(BuildContext context) {
@@ -71,58 +90,39 @@ class EvaluationBar extends StatelessWidget {
                 ? 'Analysis pending'
                 : 'White ${(white * 100).toStringAsFixed(1)}% · ${evaluationText(cp, mate)}',
         child: SizedBox(
-          width: 26,
+          height: thickness,
           child: LayoutBuilder(
             builder:
-                (_, c) => ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: Stack(
-                    children: [
+                (_, c) => Stack(
+                  children: [
+                    const Positioned.fill(
+                      child: ColoredBox(color: Color(0xFF39413C)),
+                    ),
+                    AnimatedPositioned(
+                      duration: const Duration(milliseconds: 250),
+                      curve: Curves.easeOut,
+                      top: 0,
+                      bottom: 0,
+                      left: flipped ? null : 0,
+                      right: flipped ? 0 : null,
+                      width: c.maxWidth * white,
+                      child: const ColoredBox(color: Color(0xFFF1EEDC)),
+                    ),
+                    // The halfway mark, so a small edge can be seen.
+                    Positioned(
+                      left: c.maxWidth / 2 - 1,
+                      top: 0,
+                      bottom: 0,
+                      width: 2,
+                      child: const ColoredBox(color: Color(0xFFB9763F)),
+                    ),
+                    if (loading && cp == null)
                       const Positioned.fill(
-                        child: ColoredBox(color: Color(0xFF303D35)),
-                      ),
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 200),
-                        left: 0,
-                        right: 0,
-                        bottom: flipped ? null : 0,
-                        top: flipped ? 0 : null,
-                        height: c.maxHeight * white,
-                        child: const ColoredBox(color: Color(0xFFF4F1DE)),
-                      ),
-                      Align(
-                        alignment:
-                            cp != null && cp! < 0 != flipped
-                                ? Alignment.topCenter
-                                : Alignment.bottomCenter,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: RotatedBox(
-                            quarterTurns: 3,
-                            child: Text(
-                              evaluationText(cp, mate),
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color:
-                                    cp != null && cp! < 0 ? Colors.white : ink,
-                              ),
-                            ),
-                          ),
+                        child: LinearProgressIndicator(
+                          backgroundColor: Colors.transparent,
                         ),
                       ),
-                      if (loading)
-                        const Positioned(
-                          top: 2,
-                          left: 5,
-                          child: SizedBox(
-                            width: 16,
-                            height: 2,
-                            child: LinearProgressIndicator(),
-                          ),
-                        ),
-                    ],
-                  ),
+                  ],
                 ),
           ),
         ),
@@ -131,47 +131,219 @@ class EvaluationBar extends StatelessWidget {
   }
 }
 
+String clockText(int milliseconds) {
+  final ms = max(0, milliseconds);
+  if (ms < 20000) {
+    // Tenths matter now; round down so the clock never shows time that is gone.
+    return '0:${(ms ~/ 1000).toString().padLeft(2, '0')}.${ms % 1000 ~/ 100}';
+  }
+  final s = (ms / 1000).ceil();
+  return s >= 3600
+      ? '${s ~/ 3600}:${(s ~/ 60 % 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}'
+      : '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+}
+
 class PlayerStrip extends StatelessWidget {
   final String name;
   final bool white, active;
-  final String? status;
+  final String? status, fen;
+
+  /// Rebuilt on its own while a clock runs, so the board is left alone.
+  final Widget? clock;
+  final double height;
   const PlayerStrip({
     super.key,
     required this.name,
     required this.white,
     this.active = false,
     this.status,
+    this.fen,
+    this.clock,
+    this.height = 40,
   });
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 32,
-    child: Row(
-      children: [
-        Container(
-          width: 12,
-          height: 12,
-          decoration: BoxDecoration(
-            color: white ? Colors.white : ink,
-            shape: BoxShape.circle,
-            border: Border.all(color: ink),
+  Widget build(BuildContext context) {
+    final balance = fen == null ? null : materialBalance(fen!);
+    final won =
+        balance == null
+            ? const <String>[]
+            : (white ? balance.white : balance.black);
+    final lead = balance == null ? 0 : (white ? balance.lead : -balance.lead);
+    return SizedBox(
+      height: height,
+      child: Row(
+        children: [
+          Container(
+            width: 12,
+            height: 12,
+            decoration: BoxDecoration(
+              color: white ? Colors.white : const Color(0xFF1D2420),
+              shape: BoxShape.circle,
+              border: Border.all(color: active ? forest : muted, width: 1.5),
+            ),
           ),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          name,
-          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-        ),
-        const Spacer(),
-        if (status != null)
-          Text(status!, style: const TextStyle(fontSize: 11, color: muted)),
-        if (active)
-          const Padding(
-            padding: EdgeInsets.only(left: 8),
-            child: Icon(Icons.circle, size: 7, color: forest),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      height: 1.2,
+                      color: ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (won.isNotEmpty)
+                  Container(
+                    // Black pieces need something behind them in the dark.
+                    decoration:
+                        palette.brightness == Brightness.dark
+                            ? BoxDecoration(
+                              color: const Color(0xFF7D9682),
+                              borderRadius: BorderRadius.circular(4),
+                            )
+                            : null,
+                    padding: const EdgeInsets.fromLTRB(1, 0, 6, 0),
+                    child: Row(
+                      children: [
+                        for (final piece in won.take(8))
+                          SizedBox(
+                            width: 11,
+                            height: 19,
+                            child: OverflowBox(
+                              minWidth: 0,
+                              minHeight: 0,
+                              maxWidth: 17,
+                              maxHeight: 17,
+                              alignment: Alignment.centerLeft,
+                              child: PieceImage(piece: piece, size: 17),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (lead > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: Text(
+                      '+$lead',
+                      style: TextStyle(fontSize: 12, color: muted),
+                    ),
+                  ),
+              ],
+            ),
           ),
-      ],
-    ),
-  );
+          if (status != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: Text(
+                status!,
+                style: TextStyle(fontSize: 12, color: active ? forest : muted),
+              ),
+            ),
+          if (clock != null)
+            Padding(padding: const EdgeInsets.only(left: 10), child: clock!),
+        ],
+      ),
+    );
+  }
+}
+
+/// One line of moves for screens with no room for the table.
+class MoveStrip extends StatefulWidget {
+  final GameRecord record;
+  final int cursor;
+  final ValueChanged<int> onSelect;
+  const MoveStrip({
+    super.key,
+    required this.record,
+    required this.cursor,
+    required this.onSelect,
+  });
+  @override
+  State<MoveStrip> createState() => _MoveStripState();
+}
+
+class _MoveStripState extends State<MoveStrip> {
+  final _current = GlobalKey();
+  @override
+  void initState() {
+    super.initState();
+    _show();
+  }
+
+  @override
+  void didUpdateWidget(covariant MoveStrip old) {
+    super.didUpdateWidget(old);
+    _show();
+  }
+
+  void _show() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final context = _current.currentContext;
+    if (context != null && context.mounted) {
+      // Only this strip moves, not the page it is in.
+      final box = context.findRenderObject();
+      if (box == null) return;
+      Scrollable.of(context).position.ensureVisible(
+        box,
+        alignment: .8,
+        duration: const Duration(milliseconds: 150),
+      );
+    }
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fields = widget.record.startFen.split(' ');
+    final offset = fields[1] == 'b' ? 1 : 0, first = int.parse(fields[5]);
+    final sans = widget.record.sans;
+    return SizedBox(
+      height: 36,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(
+          children: [
+            for (var i = 0; i < sans.length; i++) ...[
+              if (i == 0 || (i + offset).isEven)
+                Text(
+                  '${first + (i + offset) ~/ 2}.${(i + offset).isEven ? '' : '..'}',
+                  style: TextStyle(fontSize: 12, color: muted),
+                ),
+              InkWell(
+                key: i + 1 == widget.cursor ? _current : null,
+                onTap: () => widget.onSelect(i + 1),
+                child: Container(
+                  height: 36,
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  color: i + 1 == widget.cursor ? sage : null,
+                  child: Text(
+                    sans[i],
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: ink,
+                      fontWeight:
+                          i + 1 == widget.cursor
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class MoveTable extends StatefulWidget {
@@ -368,7 +540,7 @@ class _MoveTableState extends State<MoveTable> {
                   ? Center(
                     child: Text(
                       sans.isEmpty ? 'No moves yet' : 'No matching moves',
-                      style: const TextStyle(color: muted),
+                      style: TextStyle(color: muted),
                     ),
                   )
                   : Scrollbar(
@@ -388,7 +560,7 @@ class _MoveTableState extends State<MoveTable> {
                         return ColoredBox(
                           color:
                               index.isEven
-                                  ? Colors.white.withValues(alpha: .5)
+                                  ? surface.withValues(alpha: .6)
                                   : Colors.transparent,
                           child: Row(
                             children: [
@@ -397,10 +569,7 @@ class _MoveTableState extends State<MoveTable> {
                                 child: Text(
                                   '${firstNumber + row}.',
                                   textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: muted,
-                                    fontSize: 12,
-                                  ),
+                                  style: TextStyle(color: muted, fontSize: 12),
                                 ),
                               ),
                               cell(row * 2 - offset),
@@ -474,7 +643,7 @@ class _GraphPainter extends CustomPainter {
   _GraphPainter(this.points, this.cursor);
   @override
   void paint(Canvas c, Size s) {
-    c.drawRect(Offset.zero & s, Paint()..color = Colors.white);
+    c.drawRect(Offset.zero & s, Paint()..color = surface);
     for (final v in [.25, .5, .75]) {
       c.drawLine(
         Offset(0, s.height * v),

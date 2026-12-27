@@ -8,7 +8,7 @@ import 'engine_types.dart';
 
 EngineService createEngines() => NativeEngines();
 
-class NativeEngines implements EngineService {
+class NativeEngines extends EngineService {
   Stockfish? _sf;
   final Maia3 _maia = Maia3();
   Future<UciChannel>? _observerFuture;
@@ -50,10 +50,15 @@ class NativeEngines implements EngineService {
             channel.send('uci');
             channel.send('setoption name Threads value 2');
             channel.send('setoption name Hash value 64');
-            channel.send('setoption name MultiPV value 3');
             await channel.ready();
             return channel;
           })();
+  void _setLines(UciChannel channel, int lines) {
+    if (channel.lines == lines) return;
+    channel.send('setoption name MultiPV value $lines');
+    channel.lines = lines;
+  }
+
   @override
   Future<String> choose(GameRecord record) async {
     if (!nativeSupported) {
@@ -67,6 +72,7 @@ class NativeEngines implements EngineService {
         ch.send(
           'setoption name UCI_Elo value ${record.rating.clamp(1320, 3190)}',
         );
+        _setLines(ch, 1);
         await ch.ready();
         return (await ch.search(
           position: positionCommand(record),
@@ -79,10 +85,25 @@ class NativeEngines implements EngineService {
   }
 
   @override
+  Future<Map<String, double>> predict(GameRecord record, {int? rating}) =>
+      _maia.predict(record, rating: rating);
+
+  @override
+  Future<void> warmUp(GameRecord record) async {
+    if (!nativeSupported) return;
+    if (record.chess960 || record.title.startsWith('Stockfish')) {
+      await _observer();
+    } else {
+      await _maia.warmUp();
+    }
+  }
+
+  @override
   Future<Evaluation> evaluate(
     GameRecord record, {
     int? ply,
     int depth = 14,
+    int lines = 3,
   }) async {
     final pos = record.position(ply);
     final terminal = terminalEvaluation(pos);
@@ -94,11 +115,12 @@ class NativeEngines implements EngineService {
     return ch.serial(() async {
       ch.send('setoption name UCI_Chess960 value ${record.chess960}');
       ch.send('setoption name UCI_LimitStrength value false');
+      _setLines(ch, lines);
       await ch.ready();
       final result = await ch.search(
         position: positionCommand(record, ply),
         whiteTurn: pos.whiteTurn,
-        go: 'go depth $depth movetime ${depth >= 16 ? 2500 : 600}',
+        go: 'go depth $depth movetime ${lines > 3 || depth >= 16 ? 2500 : 600}',
       );
       if (result.lines.isEmpty) {
         throw StateError('Stockfish returned no evaluation');

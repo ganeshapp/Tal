@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart' hide Evaluation;
 import 'package:tal/core/chess.dart';
 import 'package:tal/core/engine_native.dart';
+import 'package:tal/core/pressure.dart';
+import 'package:tal/core/tal_positions.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -34,6 +36,32 @@ void main() {
       final terminal = await engine.evaluate(mate);
       expect(terminal.cp, 100000);
       expect(terminal.mate, 0);
+    },
+    skip:
+        !Platform.isMacOS ||
+        !Platform.environment.containsKey('TAL_ENGINE_DIR'),
+  );
+  test(
+    'The defense panel knows which replies lose',
+    () async {
+      final engine = NativeEngines();
+      addTearDown(engine.dispose);
+      final all = await TalPosition.load();
+      final smyslov = all.firstWhere((p) => p.id == 'smyslov-1959');
+      final result = await measurePressure(
+        engine,
+        smyslov.record(plies: smyslov.ply + 1),
+        rating: 1500,
+      );
+      // 19.Qxf7: taking the queen allows mate, so that reply must not hold.
+      double loss(String move) =>
+          result!.replies.firstWhere((r) => r.move == move).loss;
+      expect(result!.best, 'a2a1');
+      expect(result.legal, 36);
+      expect(result.holding, lessThan(6));
+      expect(loss('f8f7'), greaterThan(Pressure.mistake));
+      expect(loss('a2a1'), lessThan(Pressure.mistake));
+      expect(result.wrong, greaterThan(.5));
     },
     skip:
         !Platform.isMacOS ||

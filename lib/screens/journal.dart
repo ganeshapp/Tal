@@ -5,13 +5,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/analysis_tree.dart';
 import '../core/chess.dart';
+import '../core/device.dart';
 import '../core/openings.dart';
 import '../core/engine.dart';
+import '../core/pressure.dart';
 import '../core/review.dart';
 import '../core/store.dart';
 import '../theme.dart';
 import '../widgets/chess_board.dart';
 import '../widgets/chess_controls.dart';
+import '../widgets/game_result.dart';
+import '../widgets/pressure_card.dart';
 import 'game.dart';
 
 String openingName(GameRecord game) {
@@ -97,7 +101,7 @@ class _JournalScreenState extends State<JournalScreen> {
                 style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
               ),
               const SizedBox(width: 12),
-              Text('${games.length}', style: const TextStyle(color: muted)),
+              Text('${games.length}', style: TextStyle(color: muted)),
             ],
           ),
           const SizedBox(height: 14),
@@ -144,7 +148,7 @@ class _JournalScreenState extends State<JournalScreen> {
                         widget.store.games.isEmpty
                             ? 'Finished games and their reviews appear here.'
                             : 'No games match these filters.',
-                        style: const TextStyle(color: muted),
+                        style: TextStyle(color: muted),
                       ),
                     )
                     : ListView.separated(
@@ -217,7 +221,7 @@ class _JournalScreenState extends State<JournalScreen> {
                                       const SizedBox(height: 5),
                                       Text(
                                         '${openingName(game)} · ${(game.moves.length / 2).ceil()} moves',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 11,
                                           color: muted,
                                         ),
@@ -232,7 +236,7 @@ class _JournalScreenState extends State<JournalScreen> {
                                   children: [
                                     Text(
                                       game.date.substring(0, 10),
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         color: muted,
                                         fontSize: 10,
                                       ),
@@ -289,6 +293,8 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   bool? filterWhite;
   Timer? playTimer, debounce;
   Evaluation? live, threat;
+  bool measuring = false, pressureOn = false;
+  final Map<String, Pressure> pressures = {};
   final Map<String, Evaluation> cache = {};
   GameRecord get record => widget.record;
   AnalysisNode get node => tree.current;
@@ -320,11 +326,16 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     liveVersion++;
     playTimer?.cancel();
     debounce?.cancel();
-    widget.store.save();
+    // Saving tells the screens below, which cannot rebuild while this one is
+    // being taken down.
+    scheduleMicrotask(widget.store.save);
     super.dispose();
   }
 
   void _select(AnalysisNode n) {
+    if (n != node && n.move != null) {
+      Device.play(n.san.contains('x') ? Sound.capture : Sound.move);
+    }
     setState(() {
       tree.current = n;
       n.parent?.preferredChild = n;
@@ -395,6 +406,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           error = null;
         });
         if (threats) unawaited(_requestThreat(selected, token));
+        if (pressureOn) unawaited(_measure());
       } catch (e) {
         if (mounted && token == liveVersion) {
           setState(() {
@@ -404,6 +416,63 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
         }
       }
     });
+  }
+
+  Future<void> _measure() async {
+    final selected = node;
+    if (measuring || pressures.containsKey(selected.fen)) return;
+    setState(() => measuring = true);
+    try {
+      final found = await measurePressure(
+        widget.engines,
+        tree.recordAt(selected),
+        rating: record.rating,
+      );
+      if (found != null) pressures[selected.fen] = found;
+    } catch (e) {
+      if (mounted) setState(() => error = 'Pressure is unavailable: $e');
+    }
+    if (!mounted) return;
+    setState(() => measuring = false);
+    // The person may have moved on while this was being worked out.
+    if (pressureOn && node != selected && error == null) unawaited(_measure());
+  }
+
+  Widget _pressure() {
+    final position = ChessPosition(fen: node.fen, chess960: record.chess960);
+    if (record.chess960 || position.over) return const SizedBox();
+    final found = pressures[node.fen];
+    if (!pressureOn) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: () {
+            setState(() => pressureOn = true);
+            _measure();
+          },
+          icon: const Icon(Icons.speed, size: 17),
+          label: Text(
+            'How hard is this for a ${record.rating} player?',
+            style: const TextStyle(fontSize: 12),
+          ),
+        ),
+      );
+    }
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        border: Border.all(color: line),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child:
+          found == null
+              ? Text(
+                'Asking Maia and Stockfish…',
+                style: TextStyle(fontSize: 12, color: muted),
+              )
+              : PressureCard(pressure: found, position: position),
+    );
   }
 
   Future<void> _requestThreat(AnalysisNode selected, int token) async {
@@ -609,55 +678,65 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                     min(
                       wide
                           ? min(
-                            c.maxWidth * .57 - 30,
-                            c.maxHeight - playerHeight - feedbackHeight - 8,
+                            c.maxWidth * .6 - 16,
+                            c.maxHeight - playerHeight - feedbackHeight - 14,
                           )
-                          : c.maxWidth - 38,
+                          : c.maxWidth,
                       wide
                           ? c.maxHeight
                           : c.maxHeight -
                               playerHeight -
                               feedbackHeight -
+                              6 -
                               40 -
                               48 -
                               reservedMoves,
                     ),
                   ) *
                   (smallBoard ? .76 : 1);
+              Widget name(String text, bool end) => Expanded(
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  textAlign: end ? TextAlign.end : TextAlign.start,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              );
               final board = SizedBox(
-                width: side + 22,
+                width: side,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    SizedBox(
+                    Container(
                       height: playerHeight,
+                      padding: EdgeInsets.symmetric(horizontal: wide ? 2 : 10),
                       child: Row(
                         children: [
-                          Expanded(
+                          name('○  ${record.whiteName}', false),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
                             child: Text(
-                              '○  ${record.whiteName}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
+                              computer ? evaluationText(cp, mate) : '',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: ink,
                               ),
                             ),
                           ),
-                          Expanded(
-                            child: Text(
-                              '●  ${record.blackName}',
-                              maxLines: 1,
-                              textAlign: TextAlign.end,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
+                          name('●  ${record.blackName}', true),
                         ],
                       ),
+                    ),
+                    EvaluationBar(
+                      cp: computer ? cp : null,
+                      mate: mate,
+                      flipped: flipped,
+                      loading: liveBusy,
                     ),
                     Listener(
                       onPointerSignal: (event) {
@@ -669,32 +748,17 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                               );
                         }
                       },
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: side,
-                            height: side,
-                            child: ChessBoard(
-                              position: pos,
-                              onMove: _move,
-                              flipped: flipped,
-                              coordinates: widget.store.coordinates,
-                              lastMove: node.move,
-                              arrows: boardArrows,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          SizedBox(
-                            width: 18,
-                            height: side,
-                            child: EvaluationBar(
-                              cp: computer ? cp : null,
-                              mate: mate,
-                              flipped: flipped,
-                              loading: liveBusy,
-                            ),
-                          ),
-                        ],
+                      child: SizedBox.square(
+                        dimension: side,
+                        child: ChessBoard(
+                          position: pos,
+                          onMove: _move,
+                          flipped: flipped,
+                          coordinates: widget.store.coordinates,
+                          lastMove: node.move,
+                          arrows: boardArrows,
+                          marks: _marks(r, pos),
+                        ),
                       ),
                     ),
                     if (wide) _feedback(height: feedbackHeight),
@@ -783,7 +847,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                 ],
               );
               return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: EdgeInsets.symmetric(horizontal: wide ? 8 : 0),
                 child:
                     wide
                         ? Row(
@@ -797,7 +861,14 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                         : Column(
                           children: [
                             board,
-                            Expanded(child: panel),
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                child: panel,
+                              ),
+                            ),
                             _navigation(),
                           ],
                         ),
@@ -808,6 +879,25 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       ),
     );
   }
+
+  /// Puts the review's verdict on the square the piece moved to.
+  Map<String, BoardMark> _marks(MoveReview? r, ChessPosition pos) => {
+    if (r != null &&
+        const {
+          'Brilliant',
+          'Great',
+          'Inaccuracy',
+          'Mistake',
+          'Blunder',
+          'Miss',
+        }.contains(r.label) &&
+        node.move != null)
+      node.move!.substring(2, 4): BoardMark(
+        reviewSymbols[r.label],
+        reviewBadge(r.label),
+      ),
+    if (node.gamePly == record.moves.length) ...resultMarks(record, pos),
+  };
 
   List<double?> _points() {
     final points = List<double?>.filled(record.moves.length + 1, null);
@@ -906,12 +996,14 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                     r!.opening ?? 'Opening book',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11, color: muted),
+                    style: TextStyle(fontSize: 11, color: muted),
                   ),
                 if (r != null && r.label != 'Book' && r.loss >= 1)
                   Text(
                     '${r.loss.toStringAsFixed(1)}% winning chances lost',
-                    style: const TextStyle(fontSize: 10, color: muted),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10, color: muted),
                   ),
               ],
             ),
@@ -963,10 +1055,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               child: const Text('Analyze', style: TextStyle(fontSize: 11)),
             )
           else
-            const Text(
-              'Analyzed',
-              style: TextStyle(color: muted, fontSize: 10),
-            ),
+            Text('Analyzed', style: TextStyle(color: muted, fontSize: 10)),
           const Spacer(),
           TextButton(
             onPressed: count > 0 ? () => _jumpIssue(1) : null,
@@ -999,7 +1088,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                const Text(
+                Text(
                   'Variations: ',
                   style: TextStyle(fontSize: 11, color: muted),
                 ),
@@ -1126,7 +1215,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           ],
         ),
       if (error != null)
-        Text(error!, style: const TextStyle(color: rust, fontSize: 11)),
+        Text(error!, style: TextStyle(color: rust, fontSize: 11)),
     ],
   );
   Widget _variation() => SizedBox(
@@ -1135,7 +1224,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          const Text('Line: ', style: TextStyle(fontSize: 11, color: muted)),
+          Text('Line: ', style: TextStyle(fontSize: 11, color: muted)),
           for (final n in node.path.where((n) => n.gamePly == null))
             TextButton(
               onPressed: () => _select(n),
@@ -1193,7 +1282,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                     : live == null
                     ? ''
                     : 'Depth ${live!.depth}',
-                style: const TextStyle(fontSize: 10, color: muted),
+                style: TextStyle(fontSize: 10, color: muted),
               ),
             ],
           ),
@@ -1202,7 +1291,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       Expanded(
         child:
             !computer
-                ? const Center(
+                ? Center(
                   child: Text(
                     'Computer analysis off',
                     style: TextStyle(color: muted, fontSize: 12),
@@ -1210,13 +1299,11 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                 )
                 : ListView(
                   children: [
+                    _pressure(),
                     if (error != null)
-                      Text(
-                        error!,
-                        style: const TextStyle(color: rust, fontSize: 11),
-                      ),
+                      Text(error!, style: TextStyle(color: rust, fontSize: 11)),
                     if (live == null && liveBusy)
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.all(8),
                         child: Text(
                           'Analyzing position…',
@@ -1297,9 +1384,6 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       moves: node.path.map((n) => n.move!).toList(),
       opening: openingName(record),
     );
-    if (widget.store.active != null) widget.store.archive(widget.store.active!);
-    widget.store.active = game;
-    await widget.store.save();
     if (mounted) {
       Navigator.push(
         context,
@@ -1309,6 +1393,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                 store: widget.store,
                 engines: widget.engines,
                 record: game,
+                practice: true,
               ),
         ),
       );

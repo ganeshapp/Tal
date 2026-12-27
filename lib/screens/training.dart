@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import '../core/catalog.dart';
 import '../core/openings.dart';
 import '../core/chess.dart';
+import '../core/device.dart';
 import '../core/engine.dart';
 import '../core/store.dart';
 import '../theme.dart';
 import '../widgets/chess_board.dart';
+import 'attack.dart';
 import 'game.dart';
 import 'puzzles.dart';
 export 'puzzles.dart' show PuzzleScreen, openPuzzle;
@@ -24,9 +26,7 @@ class TrainingPage extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Practice', style: TextStyle(fontFamily: 'Lora')),
-    ),
+    appBar: AppBar(title: const Text('Practice')),
     body: TrainingHub(
       store: store,
       engines: engines,
@@ -53,6 +53,13 @@ class TrainingHub extends StatefulWidget {
 }
 
 class _TrainingHubState extends State<TrainingHub> {
+  static const _tabs = [
+    'Puzzles',
+    'Attack',
+    'Openings',
+    'Endgames',
+    'Your mistakes',
+  ];
   late int tab = widget.initialTab;
   String openingQuery = '';
   @override
@@ -74,12 +81,10 @@ class _TrainingHubState extends State<TrainingHub> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (var i = 0; i < 4; i++)
+                for (var i = 0; i < _tabs.length; i++)
                   ChoiceChip(
                     showCheckmark: false,
-                    label: Text(
-                      ['Puzzles', 'Openings', 'Endgames', 'Your mistakes'][i],
-                    ),
+                    label: Text(_tabs[i]),
                     selected: tab == i,
                     onSelected: (_) => setState(() => tab = i),
                   ),
@@ -87,13 +92,15 @@ class _TrainingHubState extends State<TrainingHub> {
             ),
             const SizedBox(height: 25),
             if (tab == 0) _puzzles(),
-            if (tab == 1) ...[
+            if (tab == 1)
+              AttackHub(store: widget.store, engines: widget.engines),
+            if (tab == 2) ...[
               const Text(
                 'Opening practice',
                 style: TextStyle(fontFamily: 'Lora', fontSize: 22),
               ),
               const SizedBox(height: 10),
-              const Text(
+              Text(
                 'Rehearse a useful line, then continue against Maia and explore the replies it predicts.',
                 style: TextStyle(fontSize: 12, color: muted),
               ),
@@ -109,7 +116,7 @@ class _TrainingHubState extends State<TrainingHub> {
               const SizedBox(height: 12),
               Text(
                 '${openings.length} suggested lines · Search ${openingLibrary.lines.length} named openings',
-                style: const TextStyle(fontSize: 12, color: muted),
+                style: TextStyle(fontSize: 12, color: muted),
               ),
               const SizedBox(height: 12),
               for (final opening in openingLibrary.search(openingQuery))
@@ -133,13 +140,13 @@ class _TrainingHubState extends State<TrainingHub> {
                   ),
                 ),
             ],
-            if (tab == 2) ...[
+            if (tab == 3) ...[
               const Text(
                 'Endgame positions',
                 style: TextStyle(fontFamily: 'Lora', fontSize: 22),
               ),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 'Practice these positions against your local opponent. The coach is there when you need a hint.',
                 style: TextStyle(fontSize: 12, color: muted),
               ),
@@ -155,12 +162,12 @@ class _TrainingHubState extends State<TrainingHub> {
                   ),
                 ),
             ],
-            if (tab == 3)
+            if (tab == 4)
               Surface(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.replay_rounded, size: 34, color: forest),
+                    Icon(Icons.replay_rounded, size: 34, color: forest),
                     const SizedBox(height: 20),
                     Text(
                       widget.store.mistakes.isEmpty
@@ -169,7 +176,7 @@ class _TrainingHubState extends State<TrainingHub> {
                       style: const TextStyle(fontFamily: 'Lora', fontSize: 25),
                     ),
                     const SizedBox(height: 12),
-                    const Text(
+                    Text(
                       'After a game review, your blunders become personal exercises. Revisit them after 1 day, 3 days, and a week. ',
                       style: TextStyle(fontSize: 13, color: muted),
                     ),
@@ -199,7 +206,7 @@ class _TrainingHubState extends State<TrainingHub> {
     String subtitle,
     VoidCallback onTap,
   ) => Material(
-    color: Colors.white,
+    color: surface,
     borderRadius: BorderRadius.circular(16),
     child: InkWell(
       onTap: onTap,
@@ -223,50 +230,38 @@ class _TrainingHubState extends State<TrainingHub> {
                     style: const TextStyle(fontFamily: 'Lora', fontSize: 20),
                   ),
                   const SizedBox(height: 5),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(fontSize: 11, color: muted),
-                  ),
+                  Text(subtitle, style: TextStyle(fontSize: 11, color: muted)),
                 ],
               ),
             ),
-            const Icon(Icons.arrow_forward_rounded, color: muted, size: 19),
+            Icon(Icons.arrow_forward_rounded, color: muted, size: 19),
           ],
         ),
       ),
     ),
   );
-  Widget _puzzles() => PuzzleHub(store: widget.store);
-  Future<void> _startDrill(Drill drill) async {
-    final record = GameRecord(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
-      startFen: drill.fen,
-      date: DateTime.now().toIso8601String(),
-      title:
-          widget.engines.nativeSupported
-              ? 'Maia ${widget.store.rating}'
-              : 'Practice bot',
-      rating: widget.store.rating,
-      humanWhite: drill.white,
-    );
-    if (widget.store.active != null) widget.store.archive(widget.store.active!);
-    widget.store.active = record;
-    await widget.store.save();
-    if (mounted) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder:
-              (_) => GameScreen(
-                store: widget.store,
-                engines: widget.engines,
-                record: record,
-                lesson: drill.lesson,
-              ),
-        ),
-      );
-    }
-  }
+  Widget _puzzles() => PuzzleHub(store: widget.store, engines: widget.engines);
+  void _startDrill(Drill drill) => Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder:
+          (_) => GameScreen(
+            store: widget.store,
+            engines: widget.engines,
+            practice: true,
+            lesson: drill.lesson,
+            record: GameRecord(
+              id: DateTime.now().microsecondsSinceEpoch.toString(),
+              startFen: drill.fen,
+              date: DateTime.now().toIso8601String(),
+              title: 'Maia ${widget.store.rating}',
+              rating: widget.store.rating,
+              humanWhite: drill.white,
+              opening: drill.name,
+            ),
+          ),
+    ),
+  );
 }
 
 class OpeningScreen extends StatefulWidget {
@@ -288,7 +283,9 @@ class _OpeningScreenState extends State<OpeningScreen> {
   int step = 0;
   late int rating = widget.store.rating;
   bool humanWhite = true, busy = false, rehearsing = false;
-  String? message, hint;
+  String? message, hint, wrong;
+  void _sound(String move) =>
+      Device.play(pos.san(move).contains('x') ? Sound.capture : Sound.move);
   bool get complete => step >= widget.opening.moves.length;
   Future<void> _start() async {
     pos = ChessPosition();
@@ -304,6 +301,7 @@ class _OpeningScreenState extends State<OpeningScreen> {
     setState(() => busy = true);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     if (!mounted) return;
+    _sound(widget.opening.moves[step]);
     pos.play(widget.opening.moves[step++]);
     setState(() => busy = false);
   }
@@ -311,13 +309,23 @@ class _OpeningScreenState extends State<OpeningScreen> {
   Future<void> _move(String move) async {
     if (busy || complete) return;
     if (move != widget.opening.moves[step]) {
-      setState(
-        () =>
-            message =
-                'That is not the move in this line. Try again or use a hint.',
-      );
+      Device.play(Sound.wrong);
+      Device.thud();
+      setState(() {
+        wrong = move;
+        busy = true;
+        message = '${pos.san(move)} is not the move in this line.';
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      if (mounted) {
+        setState(() {
+          wrong = null;
+          busy = false;
+        });
+      }
       return;
     }
+    _sound(move);
     pos.play(move);
     step++;
     message = null;
@@ -427,14 +435,27 @@ class _OpeningScreenState extends State<OpeningScreen> {
                             max(160, c.maxHeight - 220),
                           ),
                           child: ChessBoard(
-                            position: pos,
+                            position:
+                                wrong == null
+                                    ? pos
+                                    : (pos.copy()..play(wrong!)),
                             flipped: !humanWhite,
+                            playerWhite: humanWhite,
                             onMove: _move,
                             interactive: !busy && !complete,
                             lastMove:
-                                step > 0
+                                wrong ??
+                                (step > 0
                                     ? widget.opening.moves[step - 1]
-                                    : null,
+                                    : null),
+                            marks: {
+                              if (wrong != null)
+                                wrong!.substring(2, 4): const BoardMark(
+                                  '×',
+                                  Color(0xFFC0392F),
+                                  wash: true,
+                                ),
+                            },
                             arrows: hint == null ? [] : [BoardArrow(hint!)],
                           ),
                         ),
@@ -451,7 +472,7 @@ class _OpeningScreenState extends State<OpeningScreen> {
                       if (message != null)
                         Text(
                           message!,
-                          style: const TextStyle(color: rust, fontSize: 12),
+                          style: TextStyle(color: rust, fontSize: 12),
                         ),
                       Wrap(
                         spacing: 12,
@@ -510,7 +531,7 @@ class _MistakesScreenState extends State<MistakesScreen> {
   late List<Mistake> queue = widget.store.due;
   int index = 0;
   bool failed = false, answered = false;
-  String? message;
+  String? message, wrong, lastMove;
   ChessPosition? pos;
   @override
   void initState() {
@@ -521,16 +542,28 @@ class _MistakesScreenState extends State<MistakesScreen> {
   }
 
   void _answer(String move) {
-    if (answered) return;
+    if (answered || wrong != null) return;
     final item = queue[index];
     if (move != item.best) {
+      Device.play(Sound.wrong);
+      Device.thud();
+      final asked = index;
       setState(() {
         failed = true;
-        message = 'Look once more for the strongest continuation.';
+        wrong = move;
+        message =
+            move == item.played
+                ? '${pos!.san(move)} is what you played in the game. Look for something better.'
+                : '${pos!.san(move)} is not the strongest move. Try again.';
+      });
+      Future<void>.delayed(const Duration(milliseconds: 800), () {
+        if (mounted && index == asked) setState(() => wrong = null);
       });
       return;
     }
     pos!.play(move);
+    lastMove = move;
+    Device.play(Sound.right);
     item.answer(!failed, DateTime.now());
     widget.store.save();
     setState(() {
@@ -547,7 +580,7 @@ class _MistakesScreenState extends State<MistakesScreen> {
       index++;
       answered = false;
       failed = false;
-      message = null;
+      message = wrong = lastMove = null;
       if (index < queue.length) {
         pos = ChessPosition(
           fen: queue[index].fen,
@@ -575,7 +608,7 @@ class _MistakesScreenState extends State<MistakesScreen> {
                   ? Surface(
                     child: Column(
                       children: [
-                        const Icon(Icons.spa_outlined, size: 44, color: forest),
+                        Icon(Icons.spa_outlined, size: 44, color: forest),
                         const SizedBox(height: 24),
                         const Text(
                           'Room for something new.',
@@ -587,7 +620,7 @@ class _MistakesScreenState extends State<MistakesScreen> {
                               ? 'Analyze a game to save mistakes for practice.'
                               : 'You’re up to date. Your next reviews will be waiting when they’re due.',
                           textAlign: TextAlign.center,
-                          style: const TextStyle(color: muted),
+                          style: TextStyle(color: muted),
                         ),
                         const SizedBox(height: 20),
                         FilledButton(
@@ -602,22 +635,39 @@ class _MistakesScreenState extends State<MistakesScreen> {
                     children: [
                       Eyebrow('Your position ${index + 1} of ${queue.length}'),
                       const SizedBox(height: 18),
-                      ChessBoard(
-                        position: pos!,
-                        flipped:
-                            !ChessPosition(
-                              fen: queue[index].fen,
-                              chess960: queue[index].chess960,
-                            ).whiteTurn,
-                        onMove: _answer,
-                        interactive: !answered,
-                      ),
+                      () {
+                        final white = queue[index].fen.split(' ')[1] == 'w';
+                        return ChessBoard(
+                          position:
+                              wrong == null
+                                  ? pos!
+                                  : (pos!.copy()..play(wrong!)),
+                          flipped: !white,
+                          playerWhite: white,
+                          onMove: _answer,
+                          interactive: !answered && wrong == null,
+                          lastMove: wrong ?? lastMove,
+                          marks: {
+                            if (wrong != null)
+                              wrong!.substring(2, 4): const BoardMark(
+                                '×',
+                                Color(0xFFC0392F),
+                                wash: true,
+                              )
+                            else if (answered)
+                              lastMove!.substring(2, 4): const BoardMark(
+                                '✓',
+                                Color(0xFF3E7D3A),
+                              ),
+                          },
+                        );
+                      }(),
                       const SizedBox(height: 22),
                       Text(
                         message ??
                             'You’ve been here before. What would you play now?',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: muted),
+                        style: TextStyle(color: muted),
                       ),
                       const SizedBox(height: 20),
                       if (answered)

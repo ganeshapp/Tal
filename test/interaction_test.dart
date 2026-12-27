@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart' hide Evaluation;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:chessground/chessground.dart' show PieceWidget;
+import 'package:tal/core/device.dart';
+import 'package:tal/core/storage.dart';
 import 'package:tal/core/chess.dart';
 import 'package:tal/core/engine_types.dart';
 import 'package:tal/core/store.dart';
@@ -12,7 +15,7 @@ import 'package:tal/widgets/chess_board.dart';
 import 'package:tal/widgets/chess_controls.dart';
 import 'package:tal/theme.dart';
 
-class ControlledEngine implements EngineService {
+class ControlledEngine extends EngineService {
   final replies = <Completer<String>>[];
   Completer<Evaluation>? pendingAnalysis;
   @override
@@ -29,6 +32,7 @@ class ControlledEngine implements EngineService {
     GameRecord record, {
     int? ply,
     int depth = 14,
+    int lines = 3,
   }) async {
     if (pendingAnalysis != null) return pendingAnalysis!.future;
     final pos = record.position(ply), terminal = terminalEvaluation(pos);
@@ -71,12 +75,13 @@ Future<AppStore> setup(WidgetTester t, Size size) async {
   addTearDown(t.view.resetPhysicalSize);
   addTearDown(t.view.resetDevicePixelRatio);
   SharedPreferences.setMockInitialValues({});
+  Device.log = [];
   return (await t.runAsync(() async {
       for (final name in ['Inter', 'Lora']) {
         await (FontLoader(name)
           ..addFont(rootBundle.load('assets/fonts/$name.ttf'))).load();
       }
-      return AppStore.load();
+      return AppStore.load(storage: MemoryStorage());
     }))!
     ..naturalDelay = false;
 }
@@ -159,8 +164,13 @@ void main() {
       await t.pump();
       await t.tapAt(square(t, 'a8'));
       await t.pumpAndSettle();
-      expect(find.text('Promote to'), findsOneWidget);
-      await t.tap(find.byTooltip('knight'));
+      final choice = find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == 'PromotionSelector',
+      );
+      expect(choice, findsOneWidget);
+      await t.tap(
+        find.descendant(of: choice, matching: find.byType(PieceWidget)).at(1),
+      );
       await t.pumpAndSettle();
       expect(played, 'a7a8n');
       expect(t.takeException(), isNull);
@@ -191,7 +201,7 @@ void main() {
       await t.pump();
       await t.tapAt(square(t, 'f3'));
       await t.pumpAndSettle();
-      expect(find.text('Premove queued'), findsOneWidget);
+      expect(find.text('Premove set'), findsOneWidget);
       engine.replies.first.complete('e7e5');
       await t.pumpAndSettle();
       expect(game.moves, ['e2e4', 'e7e5', 'g1f3']);
@@ -275,31 +285,136 @@ void main() {
       await t.pumpAndSettle();
     });
   }
-  testWidgets(
-    'Checkmate result and review action are visible beside a full White eval',
-    (t) async {
-      final store = await setup(t, const Size(390, 844)),
-          engine = ControlledEngine();
-      final game = GameRecord(
-        id: 'mate',
-        startFen: '2k1N3/1p2Q3/8/qppB2B1/p6N/2P4P/PP4P1/R3R1K1 w - - 0 35',
-        date: '2026-11-15',
-        title: 'Maia',
-        moves: ['e7b7'],
-        result: '1-0',
-      );
-      await t.pumpWidget(
-        MaterialApp(
-          theme: talTheme(),
-          home: GameScreen(store: store, engines: engine, record: game),
+  testWidgets('Checkmate is announced over the board, then stays on screen', (
+    t,
+  ) async {
+    final store = await setup(t, const Size(390, 844)),
+        engine = ControlledEngine();
+    final game = GameRecord(
+      id: 'mate',
+      startFen: '2k1N3/1p2Q3/8/qppB2B1/p6N/2P4P/PP4P1/R3R1K1 w - - 0 35',
+      date: '2026-11-15',
+      title: 'Maia 1500',
+    );
+    store
+      ..active = game
+      ..evaluation = 'always';
+    await t.pumpWidget(
+      MaterialApp(
+        theme: talTheme(),
+        home: GameScreen(store: store, engines: engine, record: game),
+      ),
+    );
+    await t.pumpAndSettle();
+    Device.log!.clear();
+    t.widget<ChessBoard>(find.byType(ChessBoard)).onMove!('e7b7');
+    await t.pump();
+    // The move is seen first: the losing king is marked, no card yet.
+    final marks = t.widget<ChessBoard>(find.byType(ChessBoard)).marks;
+    expect(marks['c8']?.symbol, '#');
+    expect(find.byKey(const ValueKey('game-result')), findsNothing);
+    expect(find.byKey(const ValueKey('result-banner')), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 950));
+    await t.pumpAndSettle();
+    final card = find.byKey(const ValueKey('game-result'));
+    expect(card, findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.text('You won')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card, matching: find.textContaining('Checkmate')),
+      findsOneWidget,
+    );
+    expect(Device.log, [Sound.capture, Sound.win]);
+    expect(t.widget<EvaluationBar>(find.byType(EvaluationBar)).cp, 100000);
+    // Reviewing is the way on. A new game is not offered here.
+    expect(find.text('Review this game'), findsOneWidget);
+    expect(find.textContaining('ematch'), findsNothing);
+    expect(find.textContaining('ew game'), findsNothing);
+    final board = t.getRect(find.byType(ChessBoard));
+    expect(board.contains(t.getRect(card).topLeft), isTrue);
+    expect(board.contains(t.getRect(card).bottomRight), isTrue);
+    await t.tap(find.text('See the final position'));
+    await t.pumpAndSettle();
+    expect(card, findsNothing);
+    expect(find.text('Review').hitTestable(), findsOneWidget);
+    expect(store.active, isNull);
+    expect(store.games.single.ending, 'Checkmate');
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('Losing on time ends the game and says so', (t) async {
+    final store = await setup(t, const Size(390, 844)),
+        engine = ControlledEngine();
+    var now = DateTime(2026, 11, 15, 12);
+    final game = GameRecord(
+      id: 'clock',
+      startFen: initialFen,
+      date: '2026-11-15',
+      title: 'Maia 1500',
+      moves: ['e2e4', 'e7e5'],
+      clockBase: 180,
+      clockIncrement: 2,
+      clocks: [180000, 180000],
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        theme: talTheme(),
+        home: GameScreen(
+          store: store,
+          engines: engine,
+          record: game,
+          clock: () => now,
         ),
-      );
-      await t.pumpAndSettle();
-      expect(find.textContaining('Checkmate'), findsOneWidget);
-      expect(find.text('Review'), findsOneWidget);
-      expect(t.widget<EvaluationBar>(find.byType(EvaluationBar)).cp, 100000);
-      expect(t.getRect(find.text('Review')).bottom, lessThan(844));
-      expect(t.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    await t.pump(const Duration(milliseconds: 100));
+    now = now.add(const Duration(seconds: 30));
+    await t.pump(const Duration(milliseconds: 150));
+    expect(find.text('2:30'), findsOneWidget);
+    t.widget<ChessBoard>(find.byType(ChessBoard)).onMove!('g1f3');
+    await t.pump();
+    // Thirty seconds spent, two given back.
+    expect(game.clocks.last, 152000);
+    engine.replies.last.complete('b8c6');
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(game.moves.last, 'b8c6');
+    now = now.add(const Duration(minutes: 4));
+    await t.pump(const Duration(milliseconds: 150));
+    expect(game.result, '0-1');
+    expect(game.ending, 'Time');
+    await t.pumpAndSettle();
+    expect(find.text('You lost'), findsOneWidget);
+    expect(find.text('You ran out of time.'), findsWidgets);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('Arrow keys look back through a game without changing it', (
+    t,
+  ) async {
+    final store = await setup(t, const Size(1280, 800)),
+        engine = ControlledEngine(),
+        game = sample();
+    await t.pumpWidget(
+      MaterialApp(
+        theme: talTheme(),
+        home: GameScreen(store: store, engines: engine, record: game),
+      ),
+    );
+    await t.pumpAndSettle();
+    String shown() =>
+        t.widget<ChessBoard>(find.byType(ChessBoard)).position.fen;
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await t.pump();
+    expect(shown(), game.fenAt(2));
+    expect(t.widget<ChessBoard>(find.byType(ChessBoard)).interactive, false);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await t.pump();
+    expect(shown(), game.fenAt(4));
+    expect(game.moves.length, 4);
+    expect(t.takeException(), isNull);
+  });
 }

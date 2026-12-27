@@ -15,7 +15,7 @@ import '../test/interaction_test.dart' show setup;
 import '../test/review_layout_test.dart' show longGame;
 import 'render_assets_test.dart' show capture;
 
-class CachedAnalysis implements EngineService {
+class CachedAnalysis extends EngineService {
   final Map<String, Evaluation> cache;
   CachedAnalysis(this.cache);
   @override
@@ -25,6 +25,7 @@ class CachedAnalysis implements EngineService {
     GameRecord record, {
     int? ply,
     int depth = 14,
+    int lines = 3,
   }) async => cache[record.fenAt(ply ?? record.moves.length)]!;
   @override
   Future<String> choose(GameRecord record) =>

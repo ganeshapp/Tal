@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tal/core/engine_stub.dart';
+import 'package:tal/core/storage.dart';
 import 'package:tal/core/store.dart';
 import 'package:tal/main.dart';
 
@@ -21,10 +22,11 @@ void main() {
             ..addFont(rootBundle.load('assets/fonts/$name.ttf'))).load();
         }
       });
-      final store = (await tester.runAsync(AppStore.load))!;
-      await tester.pumpWidget(
-        TalApp(store: store, engines: PreviewEngines()),
-      );
+      final store =
+          (await tester.runAsync(
+            () => AppStore.load(storage: MemoryStorage()),
+          ))!;
+      await tester.pumpWidget(TalApp(store: store, engines: PreviewEngines()));
       await tester.pumpAndSettle();
       expect(find.text('New game'), findsOneWidget);
       expect(tester.takeException(), isNull);

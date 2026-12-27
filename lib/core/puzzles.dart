@@ -222,7 +222,6 @@ class PuzzleProgress {
     'rating': rating.toJson(),
     'themes': themes.map((k, v) => MapEntry(k, v.toJson())),
     'exposed': exposed.toList(),
-    'attempts': attempts.map((a) => a.toJson()).toList(),
     'offset': offset,
     'theme': theme,
     'stormBests': stormBests.map((k, v) => MapEntry('$k', v)),
@@ -242,7 +241,9 @@ class PuzzleProgress {
     );
     p.exposed.addAll(List<String>.from(j['exposed']));
     p.attempts.addAll(
-      (j['attempts'] as List).map((a) => PuzzleAttempt.fromJson(a)),
+      (j['attempts'] as List? ?? const []).map(
+        (a) => PuzzleAttempt.fromJson(a),
+      ),
     );
     p.stormBests.addAll(
       (j['stormBests'] as Map<String, dynamic>).map(
@@ -252,6 +253,41 @@ class PuzzleProgress {
     return p;
   }
   PuzzleProgress();
+
+  /// Adds another device's history and returns how many attempts were new. The
+  /// rating comes from whichever side has solved more rated puzzles.
+  int merge(PuzzleProgress other) {
+    if (other.rating.count > rating.count) {
+      rating = other.rating;
+      themes
+        ..clear()
+        ..addAll(other.themes);
+    }
+    exposed.addAll(other.exposed);
+    String key(PuzzleAttempt a) => '${a.id}@${a.date.toIso8601String()}';
+    final known = {for (final a in attempts) key(a)};
+    final fresh = other.attempts.where((a) => known.add(key(a))).toList();
+    attempts
+      ..addAll(fresh)
+      ..sort((a, b) => a.date.compareTo(b.date));
+    for (final best in other.stormBests.entries) {
+      stormBests[best.key] = max(stormBests[best.key] ?? 0, best.value);
+    }
+    streakBest = max(streakBest, other.streakBest);
+    return fresh.length;
+  }
+
+  /// The current sitting: attempts with no break longer than an hour.
+  List<PuzzleAttempt> session(DateTime now) {
+    final found = <PuzzleAttempt>[];
+    var next = now;
+    for (final a in attempts.reversed) {
+      if (next.difference(a.date) > const Duration(hours: 1)) break;
+      next = a.date;
+      if (a.mode == 'standard') found.add(a);
+    }
+    return found.reversed.toList();
+  }
 }
 
 int puzzleTarget(double rating, int offset) =>

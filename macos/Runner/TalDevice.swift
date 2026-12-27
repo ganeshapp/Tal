@@ -1,0 +1,99 @@
+import AVFoundation
+import Cocoa
+import FlutterMacOS
+import UniformTypeIdentifiers
+
+/// Move sounds and the system file panels used for backups. Shared by the
+/// Xcode runner and tool/MacRunner.swift.
+final class TalDevice: NSObject {
+  private static var shared: TalDevice?
+  private var players: [String: [AVAudioPlayer]] = [:]
+  private let audio = DispatchQueue(label: "tal.sounds", qos: .userInitiated)
+
+  static func register(with messenger: FlutterBinaryMessenger) {
+    let device = TalDevice()
+    shared = device
+    FlutterMethodChannel(name: "tal/device", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in device.handle(call, result) }
+  }
+
+  private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    switch call.method {
+    case "loadSounds":
+      let names = call.arguments as? [String] ?? []
+      audio.async { self.load(names) }
+      result(nil)
+    case "play":
+      let name = call.arguments as? String ?? ""
+      audio.async { self.play(name) }
+      result(nil)
+    case "saveText":
+      let arguments = call.arguments as? [String: String] ?? [:]
+      let panel = NSSavePanel()
+      panel.nameFieldStringValue = arguments["name"] ?? "Tal"
+      show(panel) { url in
+        guard let url else { return result(false) }
+        do {
+          try (arguments["text"] ?? "").write(to: url, atomically: true, encoding: .utf8)
+          result(true)
+        } catch {
+          result(FlutterError(code: "file", message: error.localizedDescription, details: nil))
+        }
+      }
+    case "openText":
+      let panel = NSOpenPanel()
+      panel.allowsMultipleSelection = false
+      panel.canChooseDirectories = false
+      show(panel) { url in
+        guard let url else { return result(nil) }
+        do {
+          result(try String(contentsOf: url, encoding: .utf8))
+        } catch {
+          result(FlutterError(code: "file", message: error.localizedDescription, details: nil))
+        }
+      }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func show(_ panel: NSSavePanel, _ done: @escaping (URL?) -> Void) {
+    let finish: (NSApplication.ModalResponse) -> Void = { done($0 == .OK ? panel.url : nil) }
+    if let window = NSApp.mainWindow ?? NSApp.windows.first {
+      panel.beginSheetModal(for: window, completionHandler: finish)
+    } else {
+      panel.begin(completionHandler: finish)
+    }
+  }
+
+  private func load(_ names: [String]) {
+    guard players.isEmpty else { return }
+    for name in names {
+      let key = FlutterDartProject.lookupKey(forAsset: name)
+      guard let url = Self.asset(key) else { continue }
+      // Two of each, so a quick reply does not cut off the move before it.
+      players[name] = (0..<2).compactMap { _ in
+        let player = try? AVAudioPlayer(contentsOf: url)
+        player?.prepareToPlay()
+        return player
+      }
+    }
+  }
+
+  private func play(_ name: String) {
+    guard let voices = players[name], !voices.isEmpty else { return }
+    let voice = voices.first { !$0.isPlaying } ?? voices[0]
+    voice.currentTime = 0
+    voice.play()
+  }
+
+  private static func asset(_ key: String) -> URL? {
+    if let url = Bundle.main.url(forResource: key, withExtension: nil) { return url }
+    // lookupKey is relative to the main bundle or to App.framework, depending
+    // on how the app was packaged.
+    let tail = key.components(separatedBy: "flutter_assets/").last ?? key
+    let url = Bundle.main.bundleURL
+      .appendingPathComponent("Contents/Frameworks/App.framework/Resources/flutter_assets/\(tail)")
+    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+  }
+}

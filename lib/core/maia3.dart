@@ -92,13 +92,19 @@ class Maia3 {
             ], debugName: 'Maia3 inference');
             await ready.future.timeout(const Duration(seconds: 45));
           })();
-  Future<List<double>> policy(GameRecord game) async {
+  Future<void> warmUp() => _init();
+
+  Future<List<double>> policy(GameRecord game, {int? rating}) async {
     if (_disposed) throw StateError('Maia closed');
     await _init();
     if (_disposed) throw StateError('Maia closed');
     final id = _next++, done = Completer<List<double>>();
     _pending[id] = done;
-    _send!.send({'id': id, 'tokens': maiaTokens(game), 'rating': game.rating});
+    _send!.send({
+      'id': id,
+      'tokens': maiaTokens(game),
+      'rating': rating ?? game.rating,
+    });
     try {
       return await done.future.timeout(const Duration(seconds: 30));
     } finally {
@@ -106,21 +112,31 @@ class Maia3 {
     }
   }
 
-  Future<String> choose(GameRecord game) async {
+  /// The model's human move distribution at temperature 1, legal moves only.
+  Future<Map<String, double>> predict(GameRecord game, {int? rating}) async {
     final pos = game.position(), legal = pos.legal;
-    if (legal.isEmpty) throw StateError('No legal moves');
-    final logits = await policy(game);
-    final scores =
-        legal.map((m) => logits[maiaMoveIndex(m, pos.whiteTurn)]).toList();
+    if (legal.isEmpty) return {};
+    final logits = await policy(game, rating: rating);
+    final scores = [
+      for (final m in legal) logits[maiaMoveIndex(m, pos.whiteTurn)],
+    ];
     final maximum = scores.reduce(max);
-    // Temperature 1: sample the model's predicted human move distribution.
-    final weights = scores.map((x) => exp(x - maximum)).toList();
-    var pick = _random.nextDouble() * weights.reduce((a, b) => a + b);
-    for (var i = 0; i < legal.length; i++) {
-      pick -= weights[i];
-      if (pick <= 0) return legal[i];
+    final weights = [for (final x in scores) exp(x - maximum)];
+    final total = weights.reduce((a, b) => a + b);
+    return {
+      for (var i = 0; i < legal.length; i++) legal[i]: weights[i] / total,
+    };
+  }
+
+  Future<String> choose(GameRecord game) async {
+    final chances = await predict(game);
+    if (chances.isEmpty) throw StateError('No legal moves');
+    var pick = _random.nextDouble();
+    for (final entry in chances.entries) {
+      pick -= entry.value;
+      if (pick <= 0) return entry.key;
     }
-    return legal.last;
+    return chances.keys.last;
   }
 
   Future<void> dispose() async {

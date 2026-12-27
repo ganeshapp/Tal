@@ -2,7 +2,7 @@
 
 Tal is an offline chess trainer with a long-term goal: **help you develop attacking, creative chess inspired by Mikhail Tal**. Learn to see sacrifices, seize the initiative, calculate imaginative continuations, and create difficult practical problems for a human opponent.
 
-The current release provides the foundation: human-like bots, game review, opening practice and adaptive puzzles. The Tal-specific training described below is a roadmap, not a claim about features already implemented.
+The current release has human-like bots, game review, opening practice and adaptive puzzles, and a first set of attacking exercises built on Tal's own games. The roadmap below marks what is done and what is still planned.
 
 No accounts, social features, ads, telemetry, or runtime model downloads. Built with Flutter; Android and Apple Silicon macOS are the tested targets.
 
@@ -15,10 +15,10 @@ Get the installers from the [latest release](https://github.com/ganeshapp/Tal/re
 The final goal is an offline trainer for **attacking and creative chess in the spirit of Mikhail Tal**. Success should mean that you notice possibilities, build attacks and make purposeful practical decisions over the board. Matching an engine's first choice is only one piece of feedback.
 
 - [x] Build the foundation: offline human-like opponents, reliable boards, explorable analysis, opening practice, adaptive puzzles and local progress.
-- [ ] **Study Tal's decisions.** Curate appropriately licensed or public-domain game positions, with pause-and-choose exercises and explanations of initiative, piece activity, king exposure and compensation.
+- [x] **Study Tal's decisions.** 16 moments from his games: choose a move, then compare it with his, with Stockfish's verdict and with how often people miss the defense. More positions and deeper explanations are still to come.
 - [ ] **Generate attacking candidates.** Ask for several plausible moves before revealing analysis. Train forcing moves, quiet attacking moves, exchange sacrifices, clearance and defensive-resource spotting.
-- [ ] **Practice sacrifices against humans' likely replies.** Play attacking positions against Maia at different levels; vary the defender's responses and revisit positions where the attack ran out of momentum.
-- [ ] **Review creative decisions in context.** Compare objective soundness, compensation, practical defensive difficulty and the idea behind a move. Credit a well-founded attacking idea without pretending that an unsound move is objectively winning.
+- [x] **Practice sacrifices against humans' likely replies.** The Attack lab gives you a position with a sacrifice in it and Maia defends at your level. Revisiting positions where the attack ran out of momentum is still planned.
+- [ ] **Review creative decisions in context.** The review can already show how hard a position is to defend for people of a given rating. Still planned: compare objective soundness, compensation, practical defensive difficulty and the idea behind a move. Credit a well-founded attacking idea without pretending that an unsound move is objectively winning.
 - [ ] **Build an attacking repertoire.** Train openings and resulting middlegames that create active pieces, imbalances and opportunities for initiative, with plans and typical sacrifices alongside move sequences.
 - [ ] **Measure useful progress.** Track candidate generation, calculation, recognition of attacking patterns and conversion of initiative. Use playtesting to refine these measures rather than reduce creativity to a single score.
 
@@ -28,8 +28,12 @@ The design principle is to **develop creativity**: encourage exploration and jus
 
 - **Maia 3 23M**, one skill-conditioned transformer, selectable from 600 through 2600 in steps of 100. Both Elo inputs receive the selected rating, as in the official UCI interface. Legal moves are sampled from the model policy at temperature 1. These are model conditioning levels, not independently measured account ratings.
 - **Stockfish 18** analyzes positions using three principal variations, two threads and a 64 MB hash. Standard games use Maia; Chess960 uses explicitly labelled Stockfish limited-strength play. No weak practice engine is presented as Maia.
-- Tap and drag with a stable grab point, selection and held pieces that survive a bot reply, piece animation, premoves, promotion selection, takebacks, board rotation, game history, PGN copying, persistent sessions, and clear terminal results. Checkmate always has an exact result and full evaluation bar.
-- Review opens immediately. The board and current move feedback remain visible while browsing moves. The phone layout reserves space for multiple move rows, puts the graph in Summary, and offers a smaller-board toggle for more moves. Navigate with the scrollable move table, graph, keyboard arrows, autoplay or key-move buttons. Category filters show matching rows, with the opponent’s reply retained for context. Inspect both players' move categories, click engine variations, show best/alternative/threat arrows, and explore branches without modifying the played game.
+- The board is Lichess's own Flutter board: on a phone it fills the width, a dragged piece grows and lifts above your finger, and the target square is ringed. Tap or drag, premoves, promotion selection, takebacks, board rotation, game history, PGN copying and persistent sessions.
+- Maia usually answers in under a second and a half, faster when the reply is obvious or its clock is short. Sounds for moves, captures and results, with optional vibration on Android.
+- Games can be played with a clock, from 3+2 to 30+0, or without one. The evaluation bar is a thin strip above the board.
+- The end of a game is announced on the board with the result and the reason, and leads to the review. There is deliberately no rematch button.
+- Light and dark appearance, seven boards and four piece sets.
+- Review opens immediately. **Pressure** estimates how many people of a rating would go wrong in a position: Maia predicts the replies and Stockfish judges each of them. The board and current move feedback remain visible while browsing moves. The phone layout reserves space for multiple move rows, puts the graph in Summary, and offers a smaller-board toggle for more moves. Navigate with the scrollable move table, graph, keyboard arrows, autoplay or key-move buttons. Category filters show matching rows, with the opponent’s reply retained for context. Inspect both players' move categories, click engine variations, show best/alternative/threat arrows, and explore branches without modifying the played game.
 - Games can be filtered by your color, result, bot rating and opening family. Position-based opening detection recognizes transpositions.
 - 22 suggested lines plus a searchable catalogue of 3,865 named openings, with either color: rehearse or start a game from the opening. Six endgame/conversion drills. A local spaced-repetition queue for analyzed blunders.
 
@@ -39,8 +43,9 @@ The bundled CC0 Lichess pack covers ratings 400–3199; its exact count, theme c
 
 - Local Glicko-2 rating, initialized at 1500 with RD 350. One first attempt is one rating period; puzzle ratings remain fixed. Ratings are provisional while there are fewer than 20 rated attempts or RD exceeds 110. This is a local progression measure, not a synchronized Lichess rating.
 - Mixed or themed queues, targeted within 100 points of your current rating plus an offset of −200, −100, 0, +100 or +200. Empty ranges are reported explicitly instead of silently substituting very easy puzzles.
+- A wrong move is marked on the board and taken back. The session strip shows a tick or cross and the rating change of every puzzle.
 - A wrong move, hint or revealed answer records one failed attempt. Continuing afterward cannot add a second rating change. Previously exposed puzzles are unrated. Every move of the solution must be solved; alternate immediate checkmates are accepted.
-- Per-theme ratings, a radar chart with gaps for unplayed themes, strengths/improvement lists, date filters and replayable attempt history.
+- A dashboard with puzzles played, share solved, total rating change, best rating, time spent and a rating graph; per-theme ratings, a radar chart with gaps for unplayed themes, strengths/improvement lists, date filters and replayable attempt history.
 - Storm runs of three or five minutes and untimed Streak. Both start around 600, increasing the target by 75 per solved puzzle. Storm penalizes wrong moves by five seconds; Streak ends on the first error. Separate Storm duration records. These modes are unrated.
 
 ## Build and test
@@ -66,7 +71,9 @@ tool/build_macos.sh
 python3 tool/package_dmg.py
 ```
 
-These create `build/distribution/Tal.app` and `build/Tal-0.3.1-arm64.dmg` for **Apple Silicon, macOS 12+**. The local test package is ad-hoc signed, not notarized. Android uses a development signing key for personal testing.
+These create `build/distribution/Tal.app` and `build/Tal-0.4.0-arm64.dmg` for **Apple Silicon, macOS 12+**. The local test package is ad-hoc signed, not notarized. Android releases use a personal key; run `tool/setup_android_signing.sh` once to create it and configure Gradle.
+
+Versions up to 0.3.1 were signed with a debug key. `cd android && ./gradlew signUpdate` signs the finished APK with the release key plus the old key's permission to replace it (`build/app/outputs/flutter-apk/tal-update.apk`), so it installs over an existing copy on Android 9 and later and keeps its games. Publish that file, not `app-arm64-v8a-release.apk`. Keep `--split-per-abi`: it adds 2000 to the version code, as in every earlier release, and Android refuses an update with a lower code.
 
 On macOS, actual model parity and native engine tests can be enabled with:
 
@@ -76,13 +83,13 @@ TAL_ENGINE_DIR="$PWD/build/mac_engines" flutter test
 flutter test tool/review_screenshots_test.dart
 ```
 
-Tests cover chess rules, all Chess960 starts, every bundled puzzle solution, legal opening lines, the reported Qxb7# regression, score perspective, move/drag/premove interactions, takeback cancellation, review navigation/branches, responsive layouts, Glickman's published rating example, puzzle selection and assistance, timers, persistence and native engines. The Android integration test exercises Maia at eight conditioning levels and Stockfish MultiPV/mate/concurrent operation. See [the 0.3.1 build report](docs/build-report-0.3.1.json) for the final artifact checks.
+Tests cover chess rules, all Chess960 starts, every bundled puzzle solution, legal opening lines, the reported Qxb7# regression, score perspective, move/drag/premove interactions, takeback cancellation, review navigation/branches, responsive layouts, Glickman's published rating example, puzzle selection and assistance, timers, clocks, storage and migration from 0.3.1, Tal's games and native engines. The Android integration test exercises Maia at eight conditioning levels and Stockfish MultiPV/mate/concurrent operation. See [the 0.4.0 build report](docs/build-report-0.4.0.json) for the final artifact checks.
 
 ## Model provenance and conversion
 
 Maia 3 source and checkpoint revisions are pinned in `assets/data/maia3_manifest.json`. The unquantized policy-only ONNX model is approximately 90 MB. `tool/export_maia3.py` exports the original checkpoint and compares 25 positions/rating combinations against PyTorch; `test/maia3_test.dart` verifies the Dart encoding and shipped native ONNX Runtime against the same fixtures. No training or runtime server is needed.
 
-To reproduce the export, obtain the pinned checkpoint as `build/maia3-23m.pt`, install `tool/maia3-requirements.txt` in a separate Python environment, and run `tool/export_maia3.py`. The converted model is already bundled. `tool/curate_puzzles.py` streams the official CC0 puzzle export, validates every move and selects the rating-balanced pack. `tool/fetch_assets.py` handles pieces and fonts. `tool/fetch_openings.py` bundles the pinned CC0 Lichess opening catalogue.
+To reproduce the export, obtain the pinned checkpoint as `build/maia3-23m.pt`, install `tool/maia3-requirements.txt` in a separate Python environment, and run `tool/export_maia3.py`. The converted model is already bundled. `tool/curate_puzzles.py` streams the official CC0 puzzle export, validates every move and selects the rating-balanced pack. `tool/fetch_assets.py` handles fonts. `tool/fetch_openings.py` bundles the pinned CC0 Lichess opening catalogue.
 
 ## Analysis semantics and limits
 
@@ -96,4 +103,4 @@ Version 0.3.1 invalidates cached reviews and their derived mistake queue so old 
 
 Analysis targets depth 16 with a 2.5-second position budget; achieved depth is shown. Live evaluations use shorter searches. The hypothetical threat overlay analyzes what the opponent could do after a pass; it is unavailable in check. Analysis branches are session-local. Endgame drills are playable positions, not tablebase-graded lessons. The browser supports the interface and puzzles, but native bot play and analysis require the desktop/mobile app. iOS has not been built or validated.
 
-All progress stays on this device. The immutable puzzle pack uses compact JSON; personal state uses serialized local preference snapshots. No previous prototype save migration is attempted. This project is AGPL-3.0-or-later; see `THIRD_PARTY.md` for component notices and source requirements.
+All progress stays on this device. The immutable puzzle pack uses compact JSON; every game, the puzzle history, the mistakes queue and the settings are separate files, so saving a move does not rewrite the rest. The first start of 0.4.0 moves the data of 0.3.1 into these files. Settings can save a backup, add one from another device without removing anything, and export all games as PGN. This project is AGPL-3.0-or-later; see `THIRD_PARTY.md` for component notices and source requirements.

@@ -38,8 +38,24 @@ Evaluation? terminalEvaluation(ChessPosition position) {
 
 abstract class EngineService {
   bool get nativeSupported;
+
+  /// The bot's move.
   Future<String> choose(GameRecord record);
-  Future<Evaluation> evaluate(GameRecord record, {int? ply, int depth = 14});
+
+  /// Stockfish's evaluation. [lines] is how many alternatives it compares.
+  Future<Evaluation> evaluate(
+    GameRecord record, {
+    int? ply,
+    int depth = 14,
+    int lines = 3,
+  });
+
+  /// Maia's predicted chance of each legal move by a player at [rating].
+  Future<Map<String, double>> predict(GameRecord record, {int? rating}) async =>
+      throw UnsupportedError('Maia is unavailable on this platform.');
+
+  /// Loads the opponent before its first move, so that move is not late.
+  Future<void> warmUp(GameRecord record) async {}
   Future<void> dispose();
 }
 
@@ -48,6 +64,9 @@ class UciChannel {
   final void Function(String) send;
   final Stream<String> output;
   Future<void> _tail = Future.value();
+
+  /// The MultiPV value last sent, so it is only changed when needed.
+  int lines = 0;
   UciChannel(this.send, this.output);
   Future<T> serial<T>(Future<T> Function() action) {
     final result = _tail.then((_) => action());

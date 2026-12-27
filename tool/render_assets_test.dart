@@ -40,11 +40,11 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: const Directionality(
+        child: Directionality(
           textDirection: TextDirection.ltr,
           child: ColoredBox(
             color: forest,
-            child: Center(child: Mark(size: 780)),
+            child: const Center(child: Mark(size: 780)),
           ),
         ),
       ),

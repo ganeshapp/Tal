@@ -18,7 +18,7 @@ void main() {
           home: TrainingPage(
             store: store,
             engines: ControlledEngine(),
-            initialTab: 1,
+            initialTab: 2,
           ),
         ),
       );

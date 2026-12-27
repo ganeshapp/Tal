@@ -10,6 +10,7 @@ final class TalDelegate: NSObject, NSApplicationDelegate {
     controller = FlutterViewController(project: FlutterDartProject())
     SharedPreferencesPlugin.register(with: controller.registrar(forPlugin: "SharedPreferencesPlugin"))
     PathProviderPlugin.register(with: controller.registrar(forPlugin: "PathProviderPlugin"))
+    TalDevice.register(with: controller.engine.binaryMessenger)
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
                       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     window.title = "Tal"

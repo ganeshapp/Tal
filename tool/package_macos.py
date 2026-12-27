@@ -45,7 +45,7 @@ for name in plugins:
     run('swiftc',*common,'-emit-library','-emit-module','-module-name',name,'-emit-module-path',modules/f'{name}.swiftmodule',
         '-Xlinker','-install_name','-Xlinker',f'@rpath/lib{name}.dylib',*sources,'-o',APP/f'Contents/Frameworks/lib{name}.dylib')
 run('swiftc',*common,'-parse-as-library','-I',modules,'-L',APP/'Contents/Frameworks',*[f'-l{n}' for n in plugins],
-    '-Xlinker','-rpath','-Xlinker','@executable_path/../Frameworks',ROOT/'tool/MacRunner.swift','-o',APP/'Contents/MacOS/Tal')
+    '-Xlinker','-rpath','-Xlinker','@executable_path/../Frameworks','-framework','AVFoundation',ROOT/'macos/Runner/TalDevice.swift',ROOT/'tool/MacRunner.swift','-o',APP/'Contents/MacOS/Tal')
 iconset=ROOT/'build/Tal.iconset';iconset.mkdir(exist_ok=True)
 source=ROOT/'macos/Runner/Assets.xcassets/AppIcon.appiconset'
 for size in [16,32,128,256,512]:

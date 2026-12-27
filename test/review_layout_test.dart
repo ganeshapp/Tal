@@ -163,4 +163,43 @@ void main() {
       },
     );
   }
+
+  testWidgets('A mistake with a better move fits under a small board', (
+    t,
+  ) async {
+    final store = await setup(t, const Size(800, 390)), game = longGame();
+    t.view.padding = const FakeViewPadding(top: 24, bottom: 24);
+    addTearDown(t.view.resetPadding);
+    final best = game.boardAt(0).legal.firstWhere((m) => m != game.moves[0]);
+    game.reviews[0] = MoveReview(
+      ply: 0,
+      played: game.moves[0],
+      best: best,
+      label: 'Blunder',
+      loss: 35.2,
+      beforeCp: 300,
+      afterCp: -120,
+      depth: 16,
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        theme: talTheme(),
+        home: AnalysisScreen(
+          store: store,
+          engines: ControlledEngine(),
+          record: game,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Start (Home)'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Next (→)'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('35.2%'), findsOneWidget);
+    expect(find.textContaining('Try '), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+    await t.pumpAndSettle();
+  });
 }

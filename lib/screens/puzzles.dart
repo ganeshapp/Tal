@@ -1,14 +1,20 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../core/chess.dart';
+import '../core/device.dart';
+import '../core/engine.dart';
 import '../core/store.dart';
 import '../theme.dart';
 import '../widgets/chess_board.dart';
+import '../widgets/rating_chart.dart';
+import 'game.dart';
 
 void openPuzzle(
   BuildContext context,
   AppStore store, {
+  EngineService? engines,
   String mode = 'standard',
   String? theme,
   int? offset,
@@ -21,6 +27,7 @@ void openPuzzle(
       builder:
           (_) => PuzzleScreen(
             store: store,
+            engines: engines,
             mode: mode,
             theme: theme ?? store.puzzleProgress.theme,
             offset: offset ?? store.puzzleProgress.offset,
@@ -33,13 +40,26 @@ void openPuzzle(
 
 class PuzzleHub extends StatefulWidget {
   final AppStore store;
-  const PuzzleHub({super.key, required this.store});
+  final EngineService? engines;
+  const PuzzleHub({super.key, required this.store, this.engines});
   @override
   State<PuzzleHub> createState() => _PuzzleHubState();
 }
 
 class _PuzzleHubState extends State<PuzzleHub> {
   int minutes = 3;
+
+  String _today(PuzzleProgress p) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final played = p.attempts.where((a) => !a.date.isBefore(today)).toList();
+    if (played.isEmpty) {
+      return '${p.attempts.length} played in all${p.rating.provisional ? ' · Provisional rating' : ''}';
+    }
+    final change = played.fold(0, (sum, a) => sum + a.delta);
+    return 'Today: ${played.length} played, ${played.where((a) => a.success).length} solved, ${PuzzleSessionStrip.signed(change)}';
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.store,
@@ -72,8 +92,8 @@ class _PuzzleHubState extends State<PuzzleHub> {
                       ),
                     ),
                     Text(
-                      '${p.rating.count} rated attempt${p.rating.count == 1 ? '' : 's'}${p.rating.provisional ? ' · Provisional' : ''}',
-                      style: const TextStyle(color: muted, fontSize: 12),
+                      _today(p),
+                      style: TextStyle(color: muted, fontSize: 12),
                     ),
                   ],
                 ),
@@ -84,7 +104,11 @@ class _PuzzleHubState extends State<PuzzleHub> {
                     () => Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => PuzzleDashboard(store: widget.store),
+                        builder:
+                            (_) => PuzzleDashboard(
+                              store: widget.store,
+                              engines: widget.engines,
+                            ),
                       ),
                     ),
                 icon: const Icon(Icons.insights_outlined),
@@ -126,17 +150,23 @@ class _PuzzleHubState extends State<PuzzleHub> {
           const SizedBox(height: 8),
           Text(
             'Target $target · Range ${max(400, target - 100)}–${min(3199, target + 100)} · $count unseen',
-            style: const TextStyle(color: muted, fontSize: 12),
+            style: TextStyle(color: muted, fontSize: 12),
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed:
-                count > 0 ? () => openPuzzle(context, widget.store) : null,
+                count > 0
+                    ? () => openPuzzle(
+                      context,
+                      widget.store,
+                      engines: widget.engines,
+                    )
+                    : null,
             icon: const Icon(Icons.play_arrow),
             label: const Text('Solve puzzles'),
           ),
           if (count == 0)
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 8),
               child: Text(
                 'No unseen puzzles in this range. Change the theme or difficulty, or replay from your dashboard.',
@@ -169,7 +199,7 @@ class _PuzzleHubState extends State<PuzzleHub> {
           const SizedBox(height: 8),
           Text(
             'Progressively harder · Best: ${p.stormBests[minutes] ?? 0}',
-            style: const TextStyle(color: muted, fontSize: 12),
+            style: TextStyle(color: muted, fontSize: 12),
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
@@ -192,7 +222,7 @@ class _PuzzleHubState extends State<PuzzleHub> {
           const SizedBox(height: 8),
           Text(
             'Until the first mistake · Best: ${p.streakBest}',
-            style: const TextStyle(color: muted, fontSize: 12),
+            style: TextStyle(color: muted, fontSize: 12),
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
@@ -207,7 +237,7 @@ class _PuzzleHubState extends State<PuzzleHub> {
             label: const Text('Start Streak'),
           ),
           const SizedBox(height: 12),
-          const Text(
+          Text(
             'Storm, Streak and replays do not change your puzzle rating.',
             style: TextStyle(color: muted, fontSize: 12),
           ),
@@ -292,6 +322,9 @@ Future<void> _chooseTheme(BuildContext context, AppStore store) async {
 
 class PuzzleScreen extends StatefulWidget {
   final AppStore store;
+
+  /// Needed only to play a solved position on against Maia.
+  final EngineService? engines;
   final String mode, theme;
   final int offset, minutes;
   final String? puzzleId;
@@ -299,6 +332,7 @@ class PuzzleScreen extends StatefulWidget {
   const PuzzleScreen({
     super.key,
     required this.store,
+    this.engines,
     this.mode = 'standard',
     this.theme = 'mix',
     this.offset = 0,
@@ -310,9 +344,14 @@ class PuzzleScreen extends StatefulWidget {
   State<PuzzleScreen> createState() => _PuzzleScreenState();
 }
 
+enum _Feedback { none, wrong, right, solved, late, assisted }
+
 class _PuzzleScreenState extends State<PuzzleScreen> {
   DateTime _now() => widget.clock?.call() ?? DateTime.now();
   final used = <String>{};
+
+  /// This run of Storm or Streak, for its tick and cross strip.
+  final run = <PuzzleAttempt>[];
   Puzzle? puzzle;
   ChessPosition? pos;
   PuzzleAttempt? attempt;
@@ -323,11 +362,16 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
       ended = false,
       revealed = false,
       firstExposure = false,
-      started = false;
-  String? hint, message, lastMove;
+      started = false,
+      solverWhite = true;
+  _Feedback feedback = _Feedback.none;
+  String? hint, lastMove;
+  Map<String, BoardMark> marks = const {};
   DateTime? deadline;
   Timer? timer, transition;
   Completer<bool>? pendingTransition;
+
+  /// Waits, or returns false as soon as something else takes over.
   Future<bool> _pause(int milliseconds) {
     _cancelTransition();
     final done = Completer<bool>();
@@ -347,6 +391,7 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
 
   bool get timed => widget.mode == 'storm';
   bool get speed => timed || widget.mode == 'streak';
+  bool get done => solved || revealed || ended;
   PuzzleProgress get progress => widget.store.puzzleProgress;
   @override
   void initState() {
@@ -386,20 +431,42 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
     used.add(puzzle!.id);
     firstExposure = !progress.exposed.contains(puzzle!.id);
     progress.exposed.add(puzzle!.id);
-    widget.store.save();
-    pos = puzzle!.start();
-    step = 1;
+    scheduleMicrotask(widget.store.save);
+    pos = ChessPosition(fen: puzzle!.fen);
+    solverWhite = !pos!.whiteTurn;
+    step = 0;
     solved = false;
     revealed = false;
-    busy = false;
     attempt = null;
-    message = null;
+    feedback = _Feedback.none;
     hint = null;
-    lastMove = puzzle!.moves.first;
+    marks = const {};
+    lastMove = null;
     solutionPly = 1;
+    _introduce();
+  }
+
+  /// Shows the position first, then the opponent's move that sets it up.
+  Future<void> _introduce() async {
+    final token = version;
+    busy = true;
+    if (!await _pause(speed ? 220 : 450)) return;
+    if (!mounted || token != version || ended || _expired()) return;
+    setState(() {
+      _play(puzzle!.moves.first);
+      busy = false;
+    });
     elapsed
       ..reset()
       ..start();
+  }
+
+  void _play(String move) {
+    final capture = pos!.san(move).contains('x');
+    pos!.play(move);
+    lastMove = move;
+    step++;
+    Device.play(capture ? Sound.capture : Sound.move);
   }
 
   void _startStorm() {
@@ -416,6 +483,7 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
       if (remaining == 0) {
         _end();
       } else if (seconds != remaining) {
+        if (remaining == 10) Device.play(Sound.lowTime);
         setState(() => seconds = remaining);
       }
     });
@@ -439,54 +507,36 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
       firstExposure: firstExposure,
       elapsed: elapsed.elapsed,
     );
+    run.add(attempt!);
     if (attempt!.success) widget.store.solved.add(puzzle!.id);
     widget.store.save();
   }
 
   Future<void> _move(String move) async {
-    if (busy || solved || ended || revealed || puzzle == null || _expired()) {
-      return;
-    }
-    if (!pos!.legal.contains(move)) return;
-    final candidate = ChessPosition(fen: pos!.fen)..play(move);
-    final mate = candidate.result == (pos!.whiteTurn ? '1-0' : '0-1');
+    if (busy || done || puzzle == null || _expired()) return;
+    final candidate = pos!.copy();
+    if (!candidate.play(move)) return;
+    final mate = candidate.checkmate;
     if (move != puzzle!.moves[step] && !mate) {
-      _record(false);
-      message = 'Incorrect. Try again or view the solution.';
-      if (widget.mode == 'streak') {
-        _end();
-        return;
-      }
-      if (timed) {
-        deadline = deadline!.subtract(const Duration(seconds: 5));
-        message = 'Incorrect · −5 seconds';
-        if (_expired()) return;
-        busy = true;
-        setState(() {});
-        final token = version;
-        await _pause(450);
-        if (!mounted || token != version || ended) return;
-        setState(_load);
-        return;
-      }
-      setState(() {});
+      await _wrong(move, candidate);
       return;
     }
-    pos!.play(move);
-    lastMove = move;
     hint = null;
-    step++;
+    _play(move);
+    marks = {move.substring(2, 4): const BoardMark('✓', Color(0xFF3E7D3A))};
+    Device.tick();
     if (mate || step >= puzzle!.moves.length) {
       _solved();
       return;
     }
+    feedback = _Feedback.right;
     busy = true;
     setState(() {});
     final token = version;
-    await _pause(220);
+    if (!await _pause(speed ? 220 : 420)) return;
     if (!mounted || token != version || ended || _expired()) return;
-    pos!.play(puzzle!.moves[step]);
-    lastMove = puzzle!.moves[step++];
+    marks = const {};
+    _play(puzzle!.moves[step]);
     busy = false;
     if (step >= puzzle!.moves.length) {
       _solved();
@@ -495,16 +545,56 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
     }
   }
 
+  /// The wrong move is played on the board and marked, then taken back.
+  Future<void> _wrong(String move, ChessPosition after) async {
+    _record(false);
+    final before = pos!, previous = lastMove;
+    pos = after;
+    lastMove = move;
+    hint = null;
+    feedback = _Feedback.wrong;
+    marks = {
+      move.substring(2, 4): const BoardMark('×', Color(0xFFC0392F), wash: true),
+    };
+    Device.play(Sound.wrong);
+    Device.thud();
+    if (widget.mode == 'streak') {
+      _end();
+      return;
+    }
+    if (timed) {
+      deadline = deadline!.subtract(const Duration(seconds: 5));
+      if (_expired()) return;
+    }
+    busy = true;
+    setState(() {});
+    final token = version;
+    if (!await _pause(timed ? 600 : 800)) return;
+    if (!mounted || token != version || ended) return;
+    if (timed) {
+      setState(_load);
+      return;
+    }
+    setState(() {
+      pos = before;
+      lastMove = previous;
+      marks = const {};
+      busy = false;
+    });
+  }
+
   void _solved() {
     _record(true);
+    elapsed.stop();
     solved = true;
     busy = false;
-    message = attempt!.success ? 'Solved' : 'Solved after retry';
+    feedback = attempt!.success ? _Feedback.solved : _Feedback.late;
+    Device.play(Sound.right);
     if (attempt!.success) score++;
     setState(() {});
     if (speed) {
       final token = version;
-      _pause(450).then((_) {
+      _pause(500).then((_) {
         if (mounted && token == version && !ended && !_expired()) {
           setState(_load);
         }
@@ -531,6 +621,7 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
         progress.stormBests[widget.minutes] ?? 0,
         score,
       );
+      if (feedback != _Feedback.wrong) Device.play(Sound.draw);
     } else {
       progress.streakBest = max(progress.streakBest, score);
     }
@@ -542,28 +633,61 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
     _record(false, assisted: true);
     setState(() {
       hint = puzzle!.moves[step].substring(0, 2);
-      message = 'Move the highlighted piece. This attempt is assisted.';
+      feedback = _Feedback.assisted;
     });
   }
 
   void _solution() {
     _record(false, assisted: true);
     version++;
+    _cancelTransition();
     busy = false;
     revealed = true;
-    solutionPly = 1;
-    _showSolution(1);
+    _showSolution(ended ? 1 : max(1, step));
   }
 
   void _showSolution(int ply) {
+    final forward = ply == solutionPly + 1;
     solutionPly = ply.clamp(1, puzzle!.moves.length);
     pos = ChessPosition(fen: puzzle!.fen);
+    var capture = false;
     for (final m in puzzle!.moves.take(solutionPly)) {
+      capture = pos!.san(m).contains('x');
       pos!.play(m);
     }
     lastMove = puzzle!.moves[solutionPly - 1];
+    marks = const {};
     hint = null;
+    if (forward) Device.play(capture ? Sound.capture : Sound.move);
     setState(() {});
+  }
+
+  void _next() => setState(_load);
+
+  /// Plays the finished combination out, with the winning side.
+  void _playOn() {
+    final position = pos!.copy();
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder:
+            (_) => GameScreen(
+              store: widget.store,
+              engines: widget.engines!,
+              practice: true,
+              lesson: 'The combination is over. Now win the game it leads to.',
+              record: GameRecord(
+                id: DateTime.now().microsecondsSinceEpoch.toString(),
+                startFen: position.fen,
+                date: DateTime.now().toIso8601String(),
+                title: 'Maia ${widget.store.rating}',
+                rating: widget.store.rating,
+                humanWhite: solverWhite,
+                opening: 'Puzzle played out',
+              ),
+            ),
+      ),
+    );
   }
 
   @override
@@ -575,56 +699,211 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
     super.dispose();
   }
 
+  KeyEventResult _key(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent || speed) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (revealed && key == LogicalKeyboardKey.arrowRight) {
+      if (solutionPly < puzzle!.moves.length) _showSolution(solutionPly + 1);
+    } else if (revealed && key == LogicalKeyboardKey.arrowLeft) {
+      if (solutionPly > 1) _showSolution(solutionPly - 1);
+    } else if (solved &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.space ||
+            key == LogicalKeyboardKey.arrowRight)) {
+      _next();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  // --- Layout -------------------------------------------------------------
+
+  Widget _feedbackPanel() {
+    final a = attempt, side = solverWhite ? 'White' : 'Black';
+    final delta =
+        a != null && a.rated
+            ? '${a.delta >= 0 ? '+' : '−'}${a.delta.abs()}'
+            : null;
+    final (IconData? icon, Color color, String title, String detail) = switch ((
+      feedback,
+      revealed,
+    )) {
+      (_, true) => (
+        Icons.menu_book_outlined,
+        muted,
+        'Solution',
+        'Step through the moves below.',
+      ),
+      (_Feedback.wrong, _) => (
+        Icons.close_rounded,
+        bad,
+        'Not the move',
+        timed
+            ? 'Five seconds lost.'
+            : widget.mode == 'streak'
+            ? 'That ends the streak.'
+            : 'Try something else, or see the solution.',
+      ),
+      (_Feedback.right, _) => (
+        Icons.check_rounded,
+        good,
+        'Best move',
+        'Keep going…',
+      ),
+      (_Feedback.solved, _) => (
+        Icons.check_rounded,
+        good,
+        'Solved',
+        a?.rated == true
+            ? 'Puzzle rating ${progress.rating.label}'
+            : 'Not rated: you have seen this puzzle before.',
+      ),
+      (_Feedback.late, _) => (
+        Icons.check_rounded,
+        muted,
+        'Found it',
+        'The first try is the one that counts.',
+      ),
+      (_Feedback.assisted, _) => (
+        Icons.lightbulb_outline,
+        rust,
+        'Move the marked piece',
+        'A hint counts as a miss for the rating.',
+      ),
+      _ => (null, muted, 'Your turn', 'Find the best move for $side.'),
+    };
+    return AnimatedContainer(
+      key: const ValueKey('puzzle-feedback'),
+      duration: const Duration(milliseconds: 160),
+      padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+      decoration: BoxDecoration(
+        color:
+            icon == null || color == muted
+                ? sage.withValues(alpha: .6)
+                : color.withValues(alpha: .16),
+        border: Border(left: BorderSide(color: color, width: 4)),
+      ),
+      child: Semantics(
+        liveRegion: true,
+        child: Row(
+          children: [
+            if (icon == null)
+              PieceImage(piece: solverWhite ? 'K' : 'k', size: 40)
+            else
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                child: Icon(icon, color: paper, size: 28),
+              ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 18,
+                      height: 1.25,
+                      fontWeight: FontWeight.w700,
+                      color: icon == null || color == muted ? ink : color,
+                    ),
+                  ),
+                  Text(
+                    detail,
+                    style: TextStyle(fontSize: 13, height: 1.35, color: ink),
+                  ),
+                ],
+              ),
+            ),
+            if (delta != null)
+              TweenAnimationBuilder<double>(
+                key: ValueKey(a!.id),
+                tween: Tween(begin: .4, end: 1),
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutBack,
+                builder:
+                    (_, t, child) => Transform.scale(scale: t, child: child),
+                child: Text(
+                  delta,
+                  style: TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                    color: a.delta >= 0 ? good : bad,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _status() {
+    final session = speed ? run : progress.session(DateTime.now());
     final a = attempt;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (ended)
+        if (ended) ...[
           Text(
             '${timed ? 'Storm' : 'Streak'} finished · $score solved',
             style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-          )
-        else if (speed)
-          Text(
-            '$score solved${timed ? '  ·  ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}' : ''}',
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
-          )
-        else
-          Text(
-            message ?? (pos!.whiteTurn ? 'White to move' : 'Black to move'),
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              color: a != null && !a.success ? rust : ink,
-            ),
           ),
-        if (speed && message != null && !ended)
-          Text(message!, style: const TextStyle(fontSize: 12, color: muted)),
-        const SizedBox(height: 6),
-        if (!speed)
-          Text(
-            a == null
-                ? 'Rating ${progress.rating.label} · ${firstExposure && widget.mode == 'standard' ? 'Rated' : 'Unrated replay'}'
-                : a.rated
-                ? 'Rating ${a.after.round()} (${a.delta >= 0 ? '+' : ''}${a.delta})'
-                : 'Unrated attempt',
-            style: const TextStyle(fontSize: 13, color: muted),
+          const SizedBox(height: 8),
+        ] else if (speed) ...[
+          Row(
+            children: [
+              Text(
+                '$score solved',
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              if (timed)
+                Text(
+                  '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}',
+                  style: TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color:
+                        feedback == _Feedback.wrong || seconds <= 10
+                            ? bad
+                            : ink,
+                  ),
+                ),
+            ],
           ),
-        if (a != null || ended)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              'Puzzle ${puzzle!.rating} · ${puzzle!.themes.where((t) => puzzleThemeNames.containsKey(t)).map(puzzleThemeName).take(4).join(' · ')}',
-              style: const TextStyle(fontSize: 12, color: muted),
-            ),
-          ),
+          const SizedBox(height: 6),
+        ],
+        if (!ended || feedback == _Feedback.wrong || revealed) _feedbackPanel(),
+        const SizedBox(height: 12),
+        PuzzleSessionStrip(
+          attempts: session,
+          ratings: speed,
+          waiting: attempt == null && !done,
+          onTap:
+              speed && !ended
+                  ? null
+                  : (a) => openPuzzle(
+                    context,
+                    widget.store,
+                    engines: widget.engines,
+                    mode: 'replay',
+                    puzzleId: a.id,
+                  ),
+        ),
         const SizedBox(height: 12),
         if (revealed) ...[
-          const Text('Solution', style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 6),
-          Wrap(spacing: 4, runSpacing: 4, children: _solutionButtons()),
-          Row(
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               IconButton(
                 tooltip: 'Previous solution move',
@@ -634,6 +913,7 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
                         : null,
                 icon: const Icon(Icons.chevron_left),
               ),
+              ..._solutionButtons(),
               IconButton(
                 tooltip: 'Next solution move',
                 onPressed:
@@ -644,15 +924,21 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
               ),
             ],
           ),
+          const SizedBox(height: 10),
         ],
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
-            if (!speed && (solved || revealed || a != null))
-              FilledButton(
-                onPressed: () => setState(_load),
-                child: const Text('Next puzzle'),
+            if (!speed && (solved || revealed))
+              FilledButton(onPressed: _next, child: const Text('Next puzzle')),
+            if (solved &&
+                !speed &&
+                !pos!.over &&
+                widget.engines?.nativeSupported == true)
+              OutlinedButton(
+                onPressed: _playOn,
+                child: const Text('Play on against Maia'),
               ),
             if (!speed && !solved && !revealed)
               OutlinedButton(
@@ -664,6 +950,11 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
                 onPressed: busy ? null : _solution,
                 child: const Text('View solution'),
               ),
+            if (!speed && a != null && !solved && !revealed)
+              OutlinedButton(
+                onPressed: busy ? null : _next,
+                child: const Text('Skip'),
+              ),
             if (ended)
               FilledButton(
                 onPressed: () => Navigator.pop(context),
@@ -671,6 +962,28 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
               ),
           ],
         ),
+        if (done || a != null) ...[
+          const SizedBox(height: 12),
+          Text(
+            // The themes would give the move away while it is still open.
+            [
+              'Puzzle rated ${puzzle!.rating}',
+              if (done)
+                ...puzzle!.themes
+                    .where(puzzleThemeNames.containsKey)
+                    .map(puzzleThemeName)
+                    .take(4),
+            ].join(' · '),
+            style: TextStyle(fontSize: 12, height: 1.4, color: muted),
+          ),
+        ] else if (!speed && !(firstExposure && widget.mode == 'standard'))
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              'You have seen this puzzle before, so it is not rated.',
+              style: TextStyle(fontSize: 12, color: muted),
+            ),
+          ),
       ],
     );
   }
@@ -698,16 +1011,31 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
+      toolbarHeight: 48,
       title: Text(
         timed
             ? 'Storm · ${widget.minutes} min'
             : widget.mode == 'streak'
             ? 'Puzzle Streak'
             : puzzleThemeName(widget.theme),
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
       ),
       actions: [
         if (speed && started && !ended)
-          TextButton(onPressed: _end, child: const Text('End run')),
+          TextButton(onPressed: _end, child: const Text('End run'))
+        else if (!speed)
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Center(
+              child: Text(
+                progress.rating.label,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
       ],
     ),
     body:
@@ -750,7 +1078,7 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 12),
-                    const Text(
+                    Text(
                       'Choose another theme or difficulty in Practice.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: muted),
@@ -764,32 +1092,37 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
                 ),
               ),
             )
-            : LayoutBuilder(
-              builder: (context, c) {
-                final wide = c.maxWidth >= 850;
-                final size =
-                    min(
-                      wide ? c.maxWidth - 390 : c.maxWidth - 24,
-                      max(140.0, c.maxHeight - (wide ? 24 : 230)),
-                    ).toDouble();
-                final board = SizedBox(
-                  width: size,
-                  height: size,
-                  child: ChessBoard(
-                    position: pos!,
-                    flipped: !puzzle!.start().whiteTurn,
-                    interactive: !busy && !solved && !ended && !revealed,
-                    lastMove: lastMove,
-                    hint: hint,
-                    coordinates: widget.store.coordinates,
-                    onMove: _move,
-                  ),
-                );
-                return Padding(
-                  padding: const EdgeInsets.all(12),
-                  child:
-                      wide
-                          ? Row(
+            : Focus(
+              autofocus: true,
+              onKeyEvent: _key,
+              child: SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, c) {
+                    final wide =
+                        c.maxWidth >= 720 && c.maxWidth > c.maxHeight * 1.05;
+                    final size =
+                        min(
+                          wide ? c.maxWidth - 24 - 24 - 340 : c.maxWidth,
+                          max(140.0, c.maxHeight - (wide ? 24 : 220)),
+                        ).toDouble();
+                    final board = SizedBox.square(
+                      dimension: size,
+                      child: ChessBoard(
+                        position: pos!,
+                        flipped: !solverWhite,
+                        playerWhite: solverWhite,
+                        interactive: !busy && !done,
+                        lastMove: lastMove,
+                        hint: hint,
+                        marks: marks,
+                        coordinates: widget.store.coordinates,
+                        onMove: _move,
+                      ),
+                    );
+                    return wide
+                        ? Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
@@ -800,30 +1133,132 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
                                 child: SingleChildScrollView(child: _status()),
                               ),
                             ],
-                          )
-                          : Column(
-                            children: [
-                              Center(child: board),
-                              const SizedBox(height: 12),
-                              Expanded(
-                                child: SingleChildScrollView(
-                                  child: Align(
-                                    alignment: Alignment.topLeft,
-                                    child: _status(),
-                                  ),
-                                ),
-                              ),
-                            ],
                           ),
-                );
-              },
+                        )
+                        : Column(
+                          children: [
+                            Center(child: board),
+                            Expanded(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(12),
+                                child: _status(),
+                              ),
+                            ),
+                          ],
+                        );
+                  },
+                ),
+              ),
             ),
   );
 }
 
+/// Ticks and crosses for this sitting, with what each did to the rating.
+class PuzzleSessionStrip extends StatelessWidget {
+  final List<PuzzleAttempt> attempts;
+
+  /// Shows puzzle ratings instead of rating changes, for unrated runs.
+  final bool ratings, waiting;
+  final ValueChanged<PuzzleAttempt>? onTap;
+  const PuzzleSessionStrip({
+    super.key,
+    required this.attempts,
+    this.ratings = false,
+    this.waiting = false,
+    this.onTap,
+  });
+  static String signed(int n) => n < 0 ? '−${-n}' : '+$n';
+  @override
+  Widget build(BuildContext context) {
+    final solved = attempts.where((a) => a.success).length;
+    final total = attempts.fold(0, (sum, a) => sum + a.delta);
+    Widget cell(IconData icon, Color color, String text, VoidCallback? tap) =>
+        InkWell(
+          onTap: tap,
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            width: 42,
+            margin: const EdgeInsets.only(right: 4),
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: .15),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Column(
+              children: [
+                Icon(icon, size: 19, color: color),
+                Text(
+                  text,
+                  style: TextStyle(fontSize: 11, height: 1.3, color: ink),
+                ),
+              ],
+            ),
+          ),
+        );
+    return Column(
+      key: const ValueKey('puzzle-session'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text.rich(
+          TextSpan(
+            text: ratings ? 'This run' : 'This session',
+            children: [
+              if (attempts.isNotEmpty) ...[
+                TextSpan(text: '  ·  $solved of ${attempts.length} solved'),
+                if (!ratings && attempts.any((a) => a.rated))
+                  TextSpan(
+                    text: '  ·  ${signed(total)}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: total < 0 ? bad : good,
+                    ),
+                  ),
+              ],
+            ],
+          ),
+          style: TextStyle(fontSize: 13, color: ink),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 42,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            // The newest is always in view, at the right-hand end.
+            reverse: attempts.length > 6,
+            children: () {
+              final cells = [
+                for (final a in attempts)
+                  Semantics(
+                    label:
+                        '${a.success ? 'Solved' : 'Missed'}${a.rated ? ', ${signed(a.delta)}' : ''}',
+                    excludeSemantics: true,
+                    button: onTap != null,
+                    child: cell(
+                      a.success ? Icons.check_rounded : Icons.close_rounded,
+                      a.success ? good : bad,
+                      ratings
+                          ? '${a.puzzleRating}'
+                          : a.rated
+                          ? signed(a.delta)
+                          : '–',
+                      onTap == null ? null : () => onTap!(a),
+                    ),
+                  ),
+                if (waiting) cell(Icons.more_horiz_rounded, muted, 'now', null),
+              ];
+              return attempts.length > 6 ? cells.reversed.toList() : cells;
+            }(),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class PuzzleDashboard extends StatefulWidget {
   final AppStore store;
-  const PuzzleDashboard({super.key, required this.store});
+  final EngineService? engines;
+  const PuzzleDashboard({super.key, required this.store, this.engines});
   @override
   State<PuzzleDashboard> createState() => _PuzzleDashboardState();
 }
@@ -831,6 +1266,17 @@ class PuzzleDashboard extends StatefulWidget {
 class _PuzzleDashboardState extends State<PuzzleDashboard> {
   int days = 30;
   String section = 'Overview';
+
+  void _open({String? theme, String mode = 'standard', String? id}) =>
+      openPuzzle(
+        context,
+        widget.store,
+        engines: widget.engines,
+        theme: theme,
+        mode: mode,
+        puzzleId: id,
+      );
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Puzzle dashboard')),
@@ -838,13 +1284,25 @@ class _PuzzleDashboardState extends State<PuzzleDashboard> {
       listenable: widget.store,
       builder: (context, _) {
         final progress = widget.store.puzzleProgress;
-        final since = DateTime.now().subtract(Duration(days: days));
+        final now = DateTime.now();
+        final since =
+            days == 1
+                ? DateTime(now.year, now.month, now.day)
+                : now.subtract(Duration(days: days));
         final attempts =
             progress.attempts
                 .where((a) => days == 0 || a.date.isAfter(since))
                 .toList();
         final rated = attempts.where((a) => a.rated).toList();
-        final solved = rated.where((a) => a.success).length;
+        final solved = attempts.where((a) => a.success).length;
+        final change =
+            rated.isEmpty
+                ? 0
+                : rated.last.after.round() - rated.first.before.round();
+        final best = rated.fold(0.0, (m, a) => max(m, a.after)).round();
+        final minutes =
+            (attempts.fold(0, (sum, a) => sum + a.milliseconds) / 60000)
+                .round();
         final stats =
             <String, ({int played, int solved, PuzzleRating rating})>{};
         for (final t in progress.themes.keys) {
@@ -863,10 +1321,7 @@ class _PuzzleDashboardState extends State<PuzzleDashboard> {
                   stats[a]!.rating.rating.compareTo(stats[b]!.rating.rating),
             );
         if (section == 'Strengths') {
-          ranked.sort(
-            (a, b) =>
-                stats[b]!.rating.rating.compareTo(stats[a]!.rating.rating),
-          );
+          ranked.setAll(0, ranked.reversed.toList());
         }
         final failed = <String>{
           for (final a in attempts.where((a) => !a.success)) a.id,
@@ -880,23 +1335,59 @@ class _PuzzleDashboardState extends State<PuzzleDashboard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Expanded(
-                        child: Text(
-                          'Rating ${progress.rating.label}',
-                          style: const TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w600,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Puzzle rating',
+                              style: TextStyle(fontSize: 13, color: muted),
+                            ),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                Text(
+                                  progress.rating.label,
+                                  style: TextStyle(
+                                    fontSize: 38,
+                                    height: 1.15,
+                                    fontWeight: FontWeight.w700,
+                                    color: ink,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                if (rated.isNotEmpty)
+                                  Text(
+                                    PuzzleSessionStrip.signed(change),
+                                    style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w700,
+                                      color: change < 0 ? bad : good,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
                       DropdownButton<int>(
                         value: days,
+                        dropdownColor: surface,
                         items: [
-                          for (final d in [7, 30, 90, 0])
+                          for (final d
+                              in const {
+                                1: 'Today',
+                                7: '7 days',
+                                30: '30 days',
+                                90: '90 days',
+                                0: 'All time',
+                              }.entries)
                             DropdownMenuItem(
-                              value: d,
-                              child: Text(d == 0 ? 'All time' : '$d days'),
+                              value: d.key,
+                              child: Text(d.value),
                             ),
                         ],
                         onChanged: (d) => setState(() => days = d!),
@@ -904,27 +1395,73 @@ class _PuzzleDashboardState extends State<PuzzleDashboard> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 24,
-                    runSpacing: 12,
-                    children: [
-                      _metric('Rated attempts', '${rated.length}'),
-                      _metric(
-                        'Solved',
-                        rated.isEmpty
-                            ? '—'
-                            : '${(100 * solved / rated.length).round()}%',
-                      ),
-                      _metric('To replay', '${failed.length}'),
-                      _metric(
-                        'Rating change',
-                        rated.isEmpty
-                            ? '—'
-                            : '${(rated.last.after - rated.first.before).round() >= 0 ? '+' : ''}${(rated.last.after - rated.first.before).round()}',
-                      ),
-                    ],
+                  LayoutBuilder(
+                    builder: (_, c) {
+                      final columns = c.maxWidth >= 720 ? 5 : 2;
+                      final width =
+                          (c.maxWidth - 10 * (columns - 1)) / columns - .01;
+                      return Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          _tile(
+                            width,
+                            'Puzzles played',
+                            '${attempts.length}',
+                            '${rated.length} rated',
+                          ),
+                          _tile(
+                            width,
+                            'Solved',
+                            attempts.isEmpty
+                                ? '—'
+                                : '${(100 * solved / attempts.length).round()}%',
+                            '$solved solved, ${attempts.length - solved} missed',
+                          ),
+                          _tile(
+                            width,
+                            'Rating change',
+                            rated.isEmpty
+                                ? '—'
+                                : PuzzleSessionStrip.signed(change),
+                            rated.isEmpty
+                                ? 'No rated puzzles yet'
+                                : '${rated.first.before.round()} to ${rated.last.after.round()}',
+                          ),
+                          _tile(
+                            width,
+                            'Best rating',
+                            rated.isEmpty ? '—' : '$best',
+                            'In this period',
+                          ),
+                          _tile(
+                            width,
+                            'Time spent',
+                            minutes >= 60
+                                ? '${minutes ~/ 60} h ${minutes % 60} min'
+                                : '$minutes min',
+                            attempts.isEmpty
+                                ? ''
+                                : '${(attempts.fold(0, (s, a) => s + a.milliseconds) / 1000 / attempts.length).round()} s per puzzle',
+                          ),
+                        ],
+                      );
+                    },
                   ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 18),
+                  if (rated.length >= 2) ...[
+                    Text(
+                      'Rating after each rated puzzle',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: ink,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    RatingChart(attempts: rated),
+                    const SizedBox(height: 18),
+                  ],
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
@@ -947,11 +1484,20 @@ class _PuzzleDashboardState extends State<PuzzleDashboard> {
                   if (attempts.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Text(
-                        'Solve rated puzzles to build your dashboard.',
-                      ),
+                      child: Text('No puzzles in this period yet.'),
                     ),
                   if (section == 'Overview') ...[
+                    if (failed.isNotEmpty) ...[
+                      OutlinedButton.icon(
+                        onPressed:
+                            () => _open(mode: 'replay', id: failed.first),
+                        icon: const Icon(Icons.replay),
+                        label: Text(
+                          'Replay a missed puzzle (${failed.length})',
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     if (progress.themes.isNotEmpty)
                       Center(
                         child: SizedBox(
@@ -962,26 +1508,13 @@ class _PuzzleDashboardState extends State<PuzzleDashboard> {
                           ),
                         ),
                       ),
-                    const Text(
+                    Text(
                       'Theme ratings use all rated attempts. ? indicates a provisional rating.',
                       style: TextStyle(color: muted, fontSize: 12),
                     ),
-                    const SizedBox(height: 16),
-                    if (failed.isNotEmpty)
-                      OutlinedButton.icon(
-                        onPressed:
-                            () => openPuzzle(
-                              context,
-                              widget.store,
-                              mode: 'replay',
-                              puzzleId: failed.first,
-                            ),
-                        icon: const Icon(Icons.replay),
-                        label: const Text('Replay a missed puzzle'),
-                      ),
                   ],
                   if (section == 'Improve' || section == 'Strengths') ...[
-                    const Text(
+                    Text(
                       'Theme rating · Attempts and solve rate for the selected period',
                       style: TextStyle(color: muted, fontSize: 12),
                     ),
@@ -1006,12 +1539,11 @@ class _PuzzleDashboardState extends State<PuzzleDashboard> {
                             const Icon(Icons.chevron_right),
                           ],
                         ),
-                        onTap:
-                            () => openPuzzle(context, widget.store, theme: t),
+                        onTap: () => _open(theme: t),
                       ),
                   ],
                   if (section == 'History') ...[
-                    const Text(
+                    Text(
                       'Tap an attempt to replay it without changing your rating.',
                       style: TextStyle(color: muted, fontSize: 12),
                     ),
@@ -1022,29 +1554,33 @@ class _PuzzleDashboardState extends State<PuzzleDashboard> {
                           a.success
                               ? Icons.check_circle_outline
                               : Icons.cancel_outlined,
-                          color: a.success ? forest : rust,
+                          color: a.success ? good : bad,
                         ),
                         title: Text(
                           '${a.puzzleRating} · ${a.themes.where(puzzleThemeNames.containsKey).map(puzzleThemeName).take(2).join(' · ')}',
                         ),
                         subtitle: Text(
-                          '${a.date.toLocal().toString().substring(0, 16)} · ${a.mode}${a.assisted ? ' · Assisted' : ''}',
+                          '${a.date.toLocal().toString().substring(0, 16)} · ${a.mode}${a.assisted ? ' · Hint used' : ''}',
                         ),
                         trailing: Text(
                           a.rated
-                              ? '${a.delta >= 0 ? '+' : ''}${a.delta}'
+                              ? PuzzleSessionStrip.signed(a.delta)
                               : 'Unrated',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color:
+                                !a.rated
+                                    ? muted
+                                    : a.delta < 0
+                                    ? bad
+                                    : good,
+                          ),
                         ),
-                        onTap:
-                            () => openPuzzle(
-                              context,
-                              widget.store,
-                              mode: 'replay',
-                              puzzleId: a.id,
-                            ),
+                        onTap: () => _open(mode: 'replay', id: a.id),
                       ),
                     if (attempts.length > 200)
-                      const Text(
+                      Text(
                         'Showing the latest 200 attempts. Narrow the date range to see a smaller period.',
                         style: TextStyle(color: muted, fontSize: 12),
                       ),
@@ -1057,16 +1593,39 @@ class _PuzzleDashboardState extends State<PuzzleDashboard> {
       },
     ),
   );
-  Widget _metric(String label, String value) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        value,
-        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
-      ),
-      Text(label, style: const TextStyle(color: muted, fontSize: 12)),
-    ],
-  );
+  Widget _tile(double width, String label, String value, String detail) =>
+      Container(
+        width: width,
+        padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+        decoration: BoxDecoration(
+          color: surface,
+          border: Border.all(color: line),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: TextStyle(fontSize: 12, color: muted)),
+            FittedBox(
+              child: Text(
+                value,
+                style: TextStyle(
+                  fontSize: 24,
+                  height: 1.3,
+                  fontWeight: FontWeight.w600,
+                  color: ink,
+                ),
+              ),
+            ),
+            Text(
+              detail,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: muted),
+            ),
+          ],
+        ),
+      );
 }
 
 class _RadarPainter extends CustomPainter {
@@ -1118,7 +1677,7 @@ class _RadarPainter extends CustomPainter {
       final label = TextPainter(
         text: TextSpan(
           text: '${puzzleThemeName(axes[i])}\n${r?.label ?? '—'}',
-          style: const TextStyle(fontFamily: 'Inter', color: ink, fontSize: 11),
+          style: TextStyle(fontFamily: 'Inter', color: ink, fontSize: 11),
         ),
         textAlign: TextAlign.center,
         textDirection: TextDirection.ltr,
@@ -1156,7 +1715,7 @@ class _RadarPainter extends CustomPainter {
       canvas.drawCircle(p, 4, Paint()..color = forest);
     }
     final scale = TextPainter(
-      text: const TextSpan(
+      text: TextSpan(
         text: '400 → 3200',
         style: TextStyle(fontFamily: 'Inter', fontSize: 10, color: muted),
       ),

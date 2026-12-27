@@ -1,4 +1,4 @@
-import 'package:bishop/bishop.dart';
+import 'package:dartchess/dartchess.dart' show perft;
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +9,86 @@ import 'package:tal/core/store.dart';
 void main() {
   test('Standard rules match known perft positions', () {
     final p = ChessPosition();
-    expect(p.game.perft(3), 8902);
+    expect(perft(p.rules, 3), 8902);
+    // Kiwipete: castling, en passant, pins and promotions together.
+    final kiwipete = ChessPosition(
+      fen:
+          'r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1',
+    );
+    int count(ChessPosition pos, int depth) {
+      if (depth == 0) return 1;
+      return pos.legal.fold(
+        0,
+        (n, m) => n + count(pos.copy()..play(m), depth - 1),
+      );
+    }
+
+    expect(count(kiwipete, 1), 48);
+    expect(count(kiwipete, 2), 2039);
+    expect(count(kiwipete, 3), 97862);
+  });
+  test('Moves are rejected or respelled the way saved games write them', () {
+    const rooks = 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1';
+    final standard = ChessPosition(fen: rooks);
+    expect(standard.canonical('e1h1'), 'e1g1');
+    expect(standard.canonical('e1g1'), 'e1g1');
+    expect(standard.canonical('e1e8'), isNull);
+    expect(standard.san('e1c1'), 'O-O-O');
+    final shuffled = ChessPosition(fen: rooks, chess960: true);
+    expect(shuffled.canonical('e1g1'), 'e1h1');
+    expect(shuffled.legal, containsAll(['e1h1', 'e1a1']));
+    final pawn = ChessPosition(fen: '7k/P7/8/8/8/8/8/4K3 w - - 0 1');
+    expect(pawn.play('a7a8'), isFalse);
+    expect(pawn.play('zz'), isFalse);
+    expect(pawn.play('a7a8q'), isTrue);
+  });
+  test('Games saved by Tal 0.3 with Shredder castling rights still open', () {
+    final pos = ChessPosition(
+      chess960: true,
+      fen: 'nqrkbrnb/pppppppp/8/8/8/8/PPPPPPPP/NQRKBRNB w FCfc - 0 1',
+    );
+    expect(pos.legal, hasLength(20));
+    final castle = ChessPosition(
+      chess960: true,
+      fen: '4k3/8/8/8/8/8/8/1R2K1R1 w GB - 0 1',
+    );
+    expect(castle.san('e1g1'), 'O-O');
+    expect(castle.san('e1b1'), 'O-O-O');
+  });
+  test('Every way a game can end is named', () {
+    final fool = ChessPosition();
+    for (final m in ['f2f3', 'e7e5', 'g2g4', 'd8h4']) {
+      fool.play(m);
+    }
+    expect(fool.outcome, 'Checkmate');
+    expect(
+      ChessPosition(fen: '7k/5K2/6Q1/8/8/8/8/8 b - - 0 1').outcome,
+      'Stalemate',
+    );
+    expect(
+      ChessPosition(fen: '7k/5K2/8/8/8/8/8/5B2 b - - 0 1').outcome,
+      'Insufficient material',
+    );
+    final fifty = ChessPosition(fen: '7k/8/8/8/8/8/R7/K7 w - - 99 80');
+    expect(fifty.over, isFalse);
+    fifty.play('a2b2');
+    expect(fifty.outcome, 'Fifty-move rule');
+  });
+  test('A copy keeps repetition history but not later moves', () {
+    final pos = ChessPosition();
+    void shuffle(ChessPosition p) {
+      for (final m in ['g1f3', 'g8f6', 'f3g1', 'f6g8']) {
+        p.play(m);
+      }
+    }
+
+    shuffle(pos);
+    final copy = pos.copy();
+    shuffle(pos);
+    expect(pos.outcome, 'Threefold repetition');
+    expect(copy.over, isFalse);
+    shuffle(copy);
+    expect(copy.over, isTrue);
   });
   test('Castling, en passant and all four promotions are legal', () {
     final castle = ChessPosition(fen: 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1');
@@ -43,9 +122,12 @@ void main() {
     expect(repeated.over, isTrue);
   });
   test('Chess960 starts preserve bishop colors and king between rooks', () {
+    final starts = <String>{};
+    expect(ChessPosition(chess960: true, seed: 518).fen, initialFen);
     for (var i = 0; i < 960; i++) {
       final pos = ChessPosition(chess960: true, seed: i);
       final back = pos.fen.split(' ').first.split('/').last;
+      expect(starts.add(back), isTrue);
       final bs = [
         for (var j = 0; j < 8; j++)
           if (back[j] == 'B') j,
@@ -145,5 +227,30 @@ void main() {
     final restored = GameRecord.fromJson(jsonDecode(jsonEncode(r.toJson())));
     expect(restored.position().fen, r.position().fen);
     expect(restored.pgn(), contains('1. e4 e5 *'));
+  });
+  test('A timed game keeps its clocks and ending', () {
+    final r = GameRecord(
+      id: 'timed',
+      startFen: initialFen,
+      date: '2026-11-15T00:00:00',
+      title: 'Maia 1500',
+      moves: ['e2e4', 'e7e5', 'g1f3'],
+      clockBase: 180,
+      clockIncrement: 2,
+      clocks: [181000, 180500, 175000],
+      result: '0-1',
+      ending: 'Resignation',
+    );
+    final restored = GameRecord.fromJson(jsonDecode(jsonEncode(r.toJson())));
+    expect(restored.clockFor(true), 175000);
+    expect(restored.clockFor(false), 180500);
+    expect(restored.timeControl, '3+2');
+    expect(restored.ending, 'Resignation');
+    expect(restored.pgn(), contains('[TimeControl "180+2"]'));
+    expect(restored.pgn(), contains('2. Nf3 { [%clk 0:02:55] } 0-1'));
+    final copy = restored.copy();
+    restored.moves.add('b8c6');
+    expect(copy.moves, hasLength(3));
+    expect(copy.sans.last, 'Nf3');
   });
 }
