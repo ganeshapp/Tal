@@ -34,7 +34,7 @@ class Pressure {
           ? 'Already lost, even with the best defense.'
           : legal == 1
           ? 'There is only one legal reply.'
-          : '$percent% of players rated $rating go wrong here.';
+          : 'Maia $rating · $percent% estimated mistake risk';
   String get detail =>
       decided || legal == 1
           ? ''
@@ -51,7 +51,7 @@ class Pressure {
     required int rating,
   }) {
     final sign = position.whiteTurn ? 1 : -1;
-    double value(EngineLine l) => winningChances(sign * l.cp);
+    double value(EngineLine l) => expectedPoints(sign * l.cp, rating);
     final top = evaluation.lines.isEmpty ? 50.0 : value(evaluation.lines.first);
     final losses = <String, double>{
       for (final l in evaluation.lines)
@@ -97,5 +97,92 @@ Future<Pressure?> measurePressure(
     chances: chances,
     evaluation: evaluation,
     rating: rating,
+  );
+}
+
+/// Look at Maia's three most probable replies, not Stockfish's three best.
+/// A move missing from MultiPV gets no credit until a targeted search
+/// verifies its cost. Unchecked probability is never counted as a mistake.
+Future<TrickyEvidence?> verifyTrap(
+  EngineService engines,
+  GameRecord history,
+  Evaluation after, {
+  bool Function()? cancelled,
+}) async {
+  final board = history.position();
+  final rating = history.levelFor(board.whiteTurn);
+  final sign = board.whiteTurn ? 1 : -1;
+  double points(int cp) => expectedPoints(sign * cp, rating);
+  final top = points(after.cp);
+  if (history.chess960 ||
+      board.over ||
+      board.legal.length < 2 ||
+      after.depth < 14 ||
+      top < Pressure.lost ||
+      top > 100 - Pressure.lost ||
+      after.lines.first.moves.firstOrNull != after.best ||
+      !board.legal.contains(after.best)) {
+    return null;
+  }
+
+  final chances = await engines.predict(history, rating: rating);
+  if (chances.isEmpty ||
+      chances.entries.any(
+        (e) => !board.legal.contains(e.key) || !e.value.isFinite || e.value < 0,
+      ) ||
+      (chances.values.reduce((a, b) => a + b) - 1).abs() > .0001) {
+    return null;
+  }
+  final ordered =
+      chances.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+  final scored = {
+    for (final l in after.lines)
+      if (l.depth == after.depth && l.moves.isNotEmpty) l.moves.first: l,
+  };
+  final candidates =
+      ordered.take(3).where((e) {
+        if (e.key == after.best || e.value <= 0) return false;
+        final known = scored[e.key];
+        return known == null || top - points(known.cp) >= Pressure.mistake;
+      }).toList();
+  const minimum = .50;
+  double remaining = candidates.fold(0.0, (sum, e) => sum + e.value);
+  double risk = 0;
+  ({String move, String punish, double cost})? trap;
+  for (final reply in candidates) {
+    if (risk + remaining < minimum || (cancelled?.call() ?? false)) return null;
+    remaining -= reply.value;
+    final child = board.copy()..play(reply.key);
+    if (child.over) continue;
+    final known = scored[reply.key];
+    int cp;
+    String punish;
+    if (known != null && known.moves.length >= 2) {
+      cp = known.cp;
+      punish = known.moves[1];
+    } else {
+      final branch = history.copy()..moves.add(reply.key);
+      final eval = await engines.evaluate(branch, depth: 14, lines: 1);
+      if ((cancelled?.call() ?? false) ||
+          eval.depth < 14 ||
+          eval.lines.first.moves.firstOrNull != eval.best) {
+        continue;
+      }
+      cp = eval.cp;
+      punish = eval.best;
+    }
+    final cost = top - points(cp);
+    if (cost < Pressure.mistake || !child.legal.contains(punish)) continue;
+    risk += reply.value;
+    trap ??= (move: reply.key, punish: punish, cost: cost);
+  }
+  if (trap == null || risk < minimum) return null;
+  return (
+    rating: rating,
+    risk: risk.clamp(0.0, 1.0),
+    defense: after.best,
+    trap: trap.move,
+    punish: trap.punish,
+    cost: trap.cost,
   );
 }

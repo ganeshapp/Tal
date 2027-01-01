@@ -233,14 +233,33 @@ double winningChances(int cp) =>
 
 final maiaRatings = List.generate(21, (i) => 600 + i * 100);
 
-// Version 3 only changes Great. Keep every other grade and the player's
-// spaced-repetition schedule from version 2.
-const reviewVersion = 3;
-bool compatibleReviewVersion(Object? version) =>
-    version == reviewVersion || version == 2;
+// A training estimate on a 0–100 scale. Keep the neutral evaluation bar
+// independent of player level. A stronger player converts advantages more
+// reliably. This is a transparent approximation, not a fitted Elo model.
+double expectedPoints(int cp, int rating) {
+  if (cp.abs() >= 100000) return cp > 0 ? 100 : 0;
+  final sensitivity = 1 + (rating.clamp(600, 2600) - 1500) / 4000;
+  return 100 / (1 + exp(-0.00368208 * sensitivity * cp.clamp(-4000, 4000)));
+}
 
-typedef GreatEvidence =
-    ({int rating, double probability, String alternative, double gap});
+const defaultReviewRating = 2000;
+const reviewVersion = 4;
+bool supportsMistakeHistory(Object? version) =>
+    version == reviewVersion || version == 3 || version == 2;
+
+typedef GreatEvidence = ({String reason, String alternative, double gap});
+
+/// An additional practical annotation. The underlying grade stays visible
+/// even when the move costs points against accurate defense.
+typedef TrickyEvidence =
+    ({
+      int rating,
+      double risk,
+      String defense,
+      String trap,
+      String punish,
+      double cost,
+    });
 
 class MoveReview {
   final int ply, beforeCp, afterCp, depth;
@@ -249,6 +268,9 @@ class MoveReview {
   final int? beforeMate, afterMate;
   final String? opening;
   final GreatEvidence? great;
+  final TrickyEvidence? trick;
+  bool matches(String grade) =>
+      grade == 'Tricky' ? trick != null : label == grade;
   const MoveReview({
     required this.ply,
     required this.played,
@@ -262,19 +284,22 @@ class MoveReview {
     this.afterMate,
     this.opening,
     this.great,
+    this.trick,
   });
-  MoveReview asGreat(GreatEvidence evidence) => MoveReview(
+  MoveReview withTrick(TrickyEvidence evidence) => MoveReview(
     ply: ply,
     played: played,
     best: best,
-    label: 'Great',
+    label: label,
     loss: loss,
     beforeCp: beforeCp,
     afterCp: afterCp,
     depth: depth,
     beforeMate: beforeMate,
     afterMate: afterMate,
-    great: evidence,
+    great: great,
+    opening: opening,
+    trick: evidence,
   );
   Map<String, dynamic> toJson() => {
     'ply': ply,
@@ -290,10 +315,18 @@ class MoveReview {
     'opening': opening,
     if (great case final evidence?)
       'great': {
-        'rating': evidence.rating,
-        'probability': evidence.probability,
+        'reason': evidence.reason,
         'alternative': evidence.alternative,
         'gap': evidence.gap,
+      },
+    if (trick case final t?)
+      'trick': {
+        'rating': t.rating,
+        'risk': t.risk,
+        'defense': t.defense,
+        'trap': t.trap,
+        'punish': t.punish,
+        'cost': t.cost,
       },
   };
   factory MoveReview.fromJson(Map<String, dynamic> j) => MoveReview(
@@ -312,16 +345,27 @@ class MoveReview {
         j['great'] == null
             ? null
             : (
-              rating: j['great']['rating'] as int,
-              probability: (j['great']['probability'] as num).toDouble(),
+              reason: j['great']['reason'] as String,
               alternative: j['great']['alternative'] as String,
               gap: (j['great']['gap'] as num).toDouble(),
+            ),
+    trick:
+        j['trick'] == null
+            ? null
+            : (
+              rating: j['trick']['rating'] as int,
+              risk: (j['trick']['risk'] as num).toDouble(),
+              defense: j['trick']['defense'] as String,
+              trap: j['trick']['trap'] as String,
+              punish: j['trick']['punish'] as String,
+              cost: (j['trick']['cost'] as num).toDouble(),
             ),
   );
 }
 
 String classifyMove({
   required double loss,
+  bool? best,
   bool sacrifice = false,
   bool missedWin = false,
 }) {
@@ -329,13 +373,17 @@ String classifyMove({
   if (loss >= 10) return 'Mistake';
   if (loss >= 5) return 'Inaccuracy';
   if (loss < 2 && sacrifice) return 'Brilliant';
-  if (loss < 1) return 'Best';
+  if (best ?? loss == 0) return 'Best';
+  if (loss < 2) return 'Excellent';
   return 'Good';
 }
 
 class GameRecord {
   final String id, startFen, date, title;
   final int rating;
+  int reviewRating;
+  int levelFor(bool white) =>
+      (white == humanWhite ? reviewRating : rating).clamp(600, 2600);
   final bool humanWhite, chess960;
   String opening;
   final List<String> moves;
@@ -356,6 +404,7 @@ class GameRecord {
     required this.date,
     required this.title,
     this.rating = 1500,
+    this.reviewRating = defaultReviewRating,
     this.humanWhite = true,
     this.chess960 = false,
     this.opening = '',
@@ -379,6 +428,7 @@ class GameRecord {
         date: date,
         title: title,
         rating: rating,
+        reviewRating: reviewRating,
         humanWhite: humanWhite,
         chess960: chess960,
         opening: opening,
@@ -523,6 +573,7 @@ class GameRecord {
     'date': date,
     'title': title,
     'rating': rating,
+    'reviewRating': reviewRating,
     'humanWhite': humanWhite,
     'chess960': chess960,
     'opening': opening,
@@ -543,6 +594,7 @@ class GameRecord {
     date: j['date'],
     title: j['title'],
     rating: j['rating'],
+    reviewRating: j['reviewRating'] ?? defaultReviewRating,
     humanWhite: j['humanWhite'],
     chess960: j['chess960'],
     opening: j['opening'] ?? '',
@@ -553,10 +605,9 @@ class GameRecord {
     clockIncrement: j['clockIncrement'] ?? 0,
     clocks: List<int>.from(j['clocks'] ?? const []),
     reviews: [
-      if (compatibleReviewVersion(j['reviewVersion']))
+      if (j['reviewVersion'] == reviewVersion)
         for (final r in j['reviews'] as List? ?? const [])
-          if (j['reviewVersion'] == reviewVersion || r['label'] != 'Great')
-            MoveReview.fromJson(Map<String, dynamic>.from(r)),
+          MoveReview.fromJson(Map<String, dynamic>.from(r)),
     ],
   );
 }

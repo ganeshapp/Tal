@@ -74,6 +74,7 @@ class AnalysisTree {
     date: game.date,
     title: game.title,
     rating: game.rating,
+    reviewRating: game.reviewRating,
     humanWhite: game.humanWhite,
     chess960: game.chess960,
     moves: node.path.map((n) => n.move!).toList(),

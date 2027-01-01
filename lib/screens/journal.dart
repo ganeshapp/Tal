@@ -16,6 +16,7 @@ import '../widgets/chess_board.dart';
 import '../widgets/chess_controls.dart';
 import '../widgets/game_result.dart';
 import '../widgets/pressure_card.dart';
+import '../widgets/tricky_sheet.dart';
 import 'game.dart';
 
 String openingName(GameRecord game) {
@@ -310,6 +311,11 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.engines.nativeSupported &&
+        record.reviewRating != widget.store.reviewRating) {
+      record.reviewRating = widget.store.reviewRating;
+      record.reviews.clear();
+    }
     tree = AnalysisTree(record);
     flipped = !record.humanWhite;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -348,6 +354,15 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   }
 
   void _gamePly(int p) {
+    // A reply explored via the sheet may itself be part of the game.
+    // Restore the original continuation for Next and autoplay at both plies.
+    if (comparisonPly case final origin?) {
+      for (final i in [origin, origin + 1]) {
+        if (i + 1 < tree.mainline.length) {
+          tree.mainline[i].preferredChild = tree.mainline[i + 1];
+        }
+      }
+    }
     _select(tree.mainline[p.clamp(0, record.moves.length)]);
   }
 
@@ -425,10 +440,11 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     if (measuring || pressures.containsKey(selected.fen)) return;
     setState(() => measuring = true);
     try {
+      final selectedRecord = tree.recordAt(selected);
       final found = await measurePressure(
         widget.engines,
-        tree.recordAt(selected),
-        rating: record.rating,
+        selectedRecord,
+        rating: record.levelFor(selectedRecord.position().whiteTurn),
       );
       if (found != null) pressures[selected.fen] = found;
     } catch (e) {
@@ -454,7 +470,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           },
           icon: const Icon(Icons.speed, size: 17),
           label: Text(
-            'How hard is this for a ${record.rating} player?',
+            'How hard is this for a ${record.levelFor(position.whiteTurn)} player?',
             style: const TextStyle(fontSize: 12),
           ),
         ),
@@ -508,8 +524,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       error = null;
     });
     try {
-      // An upgrade can leave gaps in an otherwise complete review. Recheck
-      // only those plies, sharing a search between adjacent missing moves.
+      // Share a search between adjacent plies and resume interrupted reviews.
       final done = {for (final r in record.reviews) r.ply};
       Evaluation? previous;
       for (var i = 0; i < record.moves.length; i++) {
@@ -534,6 +549,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           i,
           before,
           after,
+          cancelled: () => !mounted || token != analysisVersion,
         );
         if (!mounted || token != analysisVersion) return;
         record.reviews.insert(i, r);
@@ -586,6 +602,32 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       comparisonPly = node.gamePly;
       _select(next);
     }
+  }
+
+  Future<void> _tricky(MoveReview r) async {
+    _stopPlay();
+    final origin = node;
+    final choice = await showModalBottomSheet<ReviewChoice>(
+      context: context,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 540),
+      builder: (_) => TrickySheet(game: record, review: r),
+    );
+    if (!mounted || choice == null || origin != node) return;
+    if (choice == ReviewChoice.alternative) {
+      _compare(r.great?.alternative ?? r.best);
+      return;
+    }
+    final t = r.trick!;
+    final defense = choice == ReviewChoice.defense;
+    final reply = tree.extend(origin, defense ? t.defense : t.trap);
+    if (reply == null) return;
+    final answer = defense ? null : tree.extend(reply, t.punish);
+    if (answer != null) reply.preferredChild = answer;
+    _select(choice == ReviewChoice.punish && answer != null ? answer : reply);
+    // Even if the tested reply coincides with the actual game, Game
+    // returns to the decision that opened this comparison.
+    comparisonPly = origin.gamePly;
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent event) {
@@ -715,7 +757,13 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                   (smallBoard ? .76 : 1);
               Widget name(String text, bool end) => Expanded(
                 child: Text(
-                  text,
+                  side < 290
+                      ? text.replaceFirst(
+                        'Maia 3 · ',
+                        side < 245 ? '' : 'Maia ',
+                      )
+                      : text,
+                  semanticsLabel: text,
                   maxLines: 1,
                   textAlign: end ? TextAlign.end : TextAlign.start,
                   overflow: TextOverflow.ellipsis,
@@ -901,7 +949,12 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
 
   /// Puts the review's verdict on the square the piece moved to.
   Map<String, BoardMark> _marks(MoveReview? r, ChessPosition pos) => {
-    if (r != null &&
+    if (r?.trick != null && node.move != null)
+      node.move!.substring(2, 4): BoardMark(
+        reviewSymbols['Tricky'],
+        reviewBadge('Tricky'),
+      )
+    else if (r != null &&
         const {
           'Brilliant',
           'Great',
@@ -977,6 +1030,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   Widget _feedback({double height = 48}) {
     final r = review;
     final great = r?.great;
+    final trick = r?.trick;
     String text =
         node.parent == null
             ? 'Starting position'
@@ -1018,16 +1072,28 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 11, color: muted),
                   ),
-                if (great != null)
+                if (trick != null)
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '!? Tricky · Maia ${trick.rating} · ≥${(100 * trick.risk).floor()}% risk',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: reviewColor('Tricky'),
+                      ),
+                    ),
+                  )
+                else if (great != null)
                   Text(
-                    'Maia ${great.rating} · ${great.probability < .01 ? '<1' : (100 * great.probability).round()}% move probability',
+                    great.reason,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 11, color: muted),
-                  ),
-                if (r != null && r.label != 'Book' && r.loss >= 1)
+                  )
+                else if (r != null && r.label != 'Book' && r.loss >= .1)
                   Text(
-                    '${r.loss.toStringAsFixed(1)}% winning chances lost',
+                    '${r.loss.toStringAsFixed(1)} pts of expected score lost',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 10, color: muted),
@@ -1035,8 +1101,20 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               ],
             ),
           ),
-          if (great != null && r != null) _compareGreat(r.ply, great),
-          if (r != null &&
+          if (node.gamePly == null || comparisonPly != null)
+            TextButton(
+              onPressed: () => _gamePly(comparisonPly ?? cursor),
+              child: const Text('Game', style: TextStyle(fontSize: 12)),
+            )
+          else if (trick != null && r != null)
+            TextButton.icon(
+              onPressed: () => _tricky(r),
+              icon: const Icon(Icons.call_split, size: 16),
+              label: const Text('Replies', style: TextStyle(fontSize: 12)),
+            )
+          else if (great != null && r != null)
+            _compareGreat(r.ply, great)
+          else if (r != null &&
               r.label != 'Book' &&
               r.label != 'Brilliant' &&
               r.best.isNotEmpty &&
@@ -1048,11 +1126,6 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                 style: const TextStyle(fontSize: 12),
               ),
             ),
-          if (node.gamePly == null)
-            TextButton(
-              onPressed: () => _gamePly(comparisonPly ?? cursor),
-              child: const Text('Game', style: TextStyle(fontSize: 12)),
-            ),
         ],
       ),
     );
@@ -1063,7 +1136,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     final gap = great.gap.round();
     return Tooltip(
       message:
-          'Explore $san, the next best move. It costs $gap percentage points of winning chances.',
+          'Explore $san, the next best move. It costs $gap points of expected score.',
       child: TextButton.icon(
         onPressed: () => _compare(great.alternative),
         icon: const Icon(Icons.call_split, size: 16),
@@ -1220,26 +1293,35 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           ],
         ),
       ),
-      for (final label in reviewLabels)
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '${reviewSymbols[label]}  $label'.trim(),
-                style: TextStyle(fontSize: 12, color: reviewColor(label)),
-              ),
-            ),
-            for (final white in [true, false]) _gradeCount(label, white),
-          ],
-        ),
+      _gradeRow('Tricky', detail: 'Also graded below'),
+      const Divider(height: 1),
+      for (final label in reviewLabels) _gradeRow(label),
       if (error != null)
         Text(error!, style: TextStyle(color: rust, fontSize: 11)),
+    ],
+  );
+  Widget _gradeRow(String label, {String? detail}) => Row(
+    children: [
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${reviewSymbols[label]}  $label'.trim(),
+              style: TextStyle(fontSize: 12, color: reviewColor(label)),
+            ),
+            if (detail != null)
+              Text(detail, style: TextStyle(fontSize: 10, color: muted)),
+          ],
+        ),
+      ),
+      for (final white in [true, false]) _gradeCount(label, white),
     ],
   );
   Widget _gradeCount(String label, bool white) {
     final matches =
         record.reviews
-            .where((r) => r.label == label && record.whiteAt(r.ply) == white)
+            .where((r) => r.matches(label) && record.whiteAt(r.ply) == white)
             .toList();
     return SizedBox(
       width: 70,

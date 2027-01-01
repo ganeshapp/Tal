@@ -17,6 +17,10 @@ GameRecord game({String fen = initialFen, List<String>? moves}) => GameRecord(
 Evaluation score(int cp, String best) => Evaluation([
   EngineLine(cp: cp, depth: 16, moves: [best]),
 ], best);
+Evaluation only(int cp, String best, String next) => Evaluation([
+  EngineLine(cp: cp, depth: 16, moves: [best]),
+  EngineLine(cp: cp > 0 ? -300 : 300, depth: 16, moves: [next]),
+], best);
 void main() {
   tearDown(() => openingLibrary.load([]));
   test('Reported h3 and castling do not inherit a sacrifice from Bxf3', () {
@@ -62,7 +66,7 @@ void main() {
         moves: ['c4d5'],
       );
       expect(
-        reviewMove(g, 0, score(50, 'c4d5'), score(50, 'c6d5')).label,
+        reviewMove(g, 0, only(50, 'c4d5', 'c4b5'), score(50, 'c6d5')).label,
         'Brilliant',
       );
       expect(
@@ -88,6 +92,27 @@ void main() {
       );
     },
   );
+  test(
+    'Rook for knight can be Brilliant, but an endgame requires a unique solution',
+    () {
+      final g = game(
+        fen: '4k3/8/2p5/3n4/3R4/8/6PP/6K1 w - - 0 1',
+        moves: ['d4d5'],
+      );
+      final after = score(50, 'c6d5');
+      expect(
+        reviewMove(g, 0, only(50, 'd4d5', 'd4d3'), after).label,
+        'Brilliant',
+      );
+      expect(reviewMove(g, 0, score(50, 'd4d5'), after).label, 'Best');
+      const alsoWinning = Evaluation([
+        EngineLine(cp: 50, depth: 16, moves: ['d4d5']),
+        EngineLine(cp: 40, depth: 16, moves: ['d4d3']),
+      ], 'd4d5');
+      expect(reviewMove(g, 0, alsoWinning, after).label, 'Best');
+    },
+  );
+
   test('A sound bishop sacrifice accounts for the pawn captured first', () {
     final g = game(
       fen: 'r1bq1rk1/ppp2ppp/2nbpn2/3pP3/3P4/2PB1N2/PP3PPP/RNBQK2R w KQ - 0 6',
@@ -104,7 +129,7 @@ void main() {
       moves: ['c5d4'],
     );
     expect(
-      reviewMove(g, 0, score(-50, 'c5d4'), score(-50, 'c3d4')).label,
+      reviewMove(g, 0, only(-50, 'c5d4', 'c5b4'), score(-50, 'c3d4')).label,
       'Brilliant',
     );
   });

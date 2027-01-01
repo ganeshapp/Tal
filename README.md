@@ -34,6 +34,7 @@ The design principle is to **develop creativity**: encourage exploration and jus
 - The end of a game is announced on the board with the result and the reason, and leads to the review. There is deliberately no rematch button.
 - Light and dark appearance, seven boards and four piece sets.
 - Review opens immediately. **Pressure** estimates how many people of a rating would go wrong in a position: Maia predicts the replies and Stockfish judges each of them. The board and current move feedback remain visible while browsing moves. The phone layout reserves space for multiple move rows, puts the graph in Summary, and offers a smaller-board toggle for more moves. Navigate with the scrollable move table, graph, keyboard arrows, autoplay or key-move buttons. Category filters show matching rows, with the opponent’s reply retained for context. Inspect both players' move categories, click engine variations, show best/alternative/threat arrows, and explore branches without modifying the played game.
+- **Tricky (!?)** highlights moves that are difficult to defend in practice. In Summary, tap either side’s Tricky count, select a move and choose **Replies** to explore a tempting mistake, the tactical response or the best defense. The original move grade stays visible.
 - Games can be filtered by your color, result, bot rating and opening family. Position-based opening detection recognizes transpositions.
 - 22 suggested lines plus a searchable catalogue of 3,865 named openings, with either color: rehearse or start a game from the opening. Six endgame/conversion drills. A local spaced-repetition queue for analyzed blunders.
 
@@ -71,7 +72,7 @@ tool/build_macos.sh
 python3 tool/package_dmg.py
 ```
 
-These create `build/distribution/Tal.app` and `build/Tal-0.4.1-arm64.dmg` for **Apple Silicon, macOS 12+**. The local test package is ad-hoc signed, not notarized. Android releases use a personal key; run `tool/setup_android_signing.sh` once to create it and configure Gradle.
+These create `build/distribution/Tal.app` and `build/Tal-0.4.2-arm64.dmg` for **Apple Silicon, macOS 12+**. The local test package is ad-hoc signed, not notarized. Android releases use a personal key; run `tool/setup_android_signing.sh` once to create it and configure Gradle.
 
 Versions up to 0.3.1 were signed with a debug key. `cd android && ./gradlew signUpdate` signs the finished APK with the release key plus the old key's permission to replace it (`build/app/outputs/flutter-apk/tal-update.apk`), so it installs over an existing copy on Android 9 and later and keeps its games. Publish that file, not `app-arm64-v8a-release.apk`. Keep `--split-per-abi`: it adds 2000 to the version code, as in every earlier release, and Android refuses an update with a lower code.
 
@@ -93,20 +94,26 @@ To reproduce the export, obtain the pinned checkpoint as `build/maia3-23m.pt`, i
 
 ## Analysis semantics and limits
 
-Scores are stored from White's perspective. The mover's loss uses `100 / (1 + exp(-0.00368208 * cp))`, with exact 0/100 at terminal mate and 50 at a draw. Thresholds: inaccuracy 5–<10 percentage points, mistake 10–20, blunder >20. A miss is a >20-point loss from at least 80% to below 60%. Playing the pre-move engine best move is not penalized for later search drift.
+In **Settings → Game review**, your level defaults to **2000**. The bot uses its selected level. Changing your review level leaves the bot and your puzzle rating alone. When you open a game from an earlier release or change levels, Tal reanalyzes it locally and keeps your scheduled mistake practice. You can navigate the game during the search.
 
-Moves in the bundled opening catalogue are labelled **Book**, including transpositions and unnamed intermediate positions. This identifies known theory; it does not declare every gambit objectively equal. The actual engine score remains visible. The deterministic index contains 8,192 moves from 5,579 positions and can be rebuilt after changing the catalogue with `dart run tool/build_opening_book.dart`.
+### Move quality
 
-**Best** identifies Stockfish's first choice. **Great** highlights a critical move that looks hard to find. Taking back a queen can be essential and still be obvious. Tal excludes immediate recaptures and positions with fewer than three legal moves from Great. For other candidates it checks two things.
+The graph and evaluation bar keep White’s perspective. For grading, Tal converts the engine evaluation into a 0–100 expected score for the mover. The curve uses `100 / (1 + exp(-0.00368208 × cp × sensitivity))` where `sensitivity = 1 + (level - 1500) / 4000` for levels 600–2600. This is an approximate training scale. It assumes stronger players convert an advantage more consistently. It has no calibration against player results or a commercial site's scores. Mate scores are exact and draws score 50.
 
-- Stockfish must rank the played move first, with a legal second choice at the same depth. Searches before and after the move must both reach depth 16, give the mover at least 35% winning chances and put them at least 20 percentage points above the second choice.
-- Maia 3 must predict the move at 25% or less and prefer another legal move. Both colors use the same 1800 reference, independent of the bot selected. Maia sees only the history before the move. These are model estimates. When Maia is unavailable, including in Chess960, the move stays Best.
+Tal uses the played move’s line from the same search when available, otherwise the score after the move. Search drift never penalizes the engine's first choice. **Best** is the first choice. Other moves losing under 2 points are **Excellent**, 2 to under 5 **Good**, 5 to under 10 **Inaccuracy**, 10 through 20 **Mistake** and above 20 **Blunder**. Losing more than 20 points from at least 80 to below 60 is a **Miss**. Checkmate takes priority. **Book** recognizes known opening moves, including transpositions, and keeps the actual evaluation visible.
 
-Select a Great move to see its predicted probability and the cost of the next best move. Tap the alternative to explore it, then tap Game to return. These thresholds deliberately favor fewer labels and can miss difficult recaptures. On upgrading from 0.4.0 or 0.3.1 Tal rechecks previously awarded Great moves when the game opens. Other grades and existing mistake schedules are retained.
+**Great** and **Brilliant** require depth 16 before and after the decision. Immediate recaptures and positions with fewer than three legal moves are excluded. Maia has no vote in either award.
 
-**Brilliant** requires a supported minor/major-piece offer, depth 16 or greater before and after, less than one point lost, and a viable position which was not already overwhelmingly winning. The predicted best reply must capture the offered piece and yield at least two pawns of net material after all legal recaptures on that square and the material won by the original move. Routine castling, pawn moves, equal exchanges, unrelated captures and shallow searches cannot receive it. This deliberately misses some creative sacrifices, including declined offers and sacrifices of a different piece. Checkmate takes precedence over all labels.
+- **Great** recognizes a critical first choice. The next-best move must score at least 18 points worse and fall below 70. A save or a conversion after an opponent’s error can qualify with a gap of 10. Tal compares the position before that error, the current search and the follow-up evaluation. An easy material gain of three pawns or more is excluded.
+- **Brilliant** requires a sound piece offer, including an exchange sacrifice. The best reply must take the offered piece and gain at least 1.5 pawns after accounting for the initial capture and subsequent exchanges on that square. The move must lose under 2 points, keep at least 50 and have no competing choice already scoring 85 or more. In endings with at most six non-pawn pieces apart from kings, the move must be first with a lead of at least 10. This conservative rule can miss declined sacrifices.
 
-Version 0.3.1 invalidates cached reviews and their derived mistake queue so old incorrect labels are not reused. Games, settings and puzzle progress are retained; reviews are recomputed when opened. See [interaction and review changes](docs/interaction-review-0.3.1.md) for the rationale and regression coverage.
+### Practical play
+
+**Tricky** is an extra annotation, so a single move can be both an inaccuracy and a practical trap. A Tricky count overlaps the ordinary grades. The detector considers checks, captures, promotions, material offers and new attacks on pieces. It skips book moves, routine recaptures, castling, forced responses, decisive positions, Chess960 and moves costing 10 points or more.
+
+After the move, Maia predicts the defender's replies using the history up to that position. Tal checks the three most likely replies against Stockfish. A missing line gets a targeted search. Only legal, verified continuations at depth 14 or more count. If replies costing the defender at least 10 points account for at least half the predicted probability, the move earns **!?**. The displayed risk is a lower bound on Maia’s estimated error probability. Unchecked replies contribute nothing. The separate Pressure tool can examine the full reply list.
+
+A fresh search can change a borderline evaluation. The quality grade remains available when Maia is unavailable. The native checks in `tool/tal_grading_test.dart` exercise the 16 historical decisions at 2000. Run this and `tool/review_validation_test.dart` with the same environment variables as the native tests above.
 
 Analysis targets depth 16 with a 2.5-second position budget; achieved depth is shown. Live evaluations use shorter searches. The hypothetical threat overlay analyzes what the opponent could do after a pass; it is unavailable in check. Analysis branches are session-local. Endgame drills are playable positions, not tablebase-graded lessons. The browser supports the interface and puzzles, but native bot play and analysis require the desktop/mobile app. iOS has not been built or validated.
 

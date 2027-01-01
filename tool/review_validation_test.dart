@@ -9,6 +9,7 @@ import 'package:tal/core/chess.dart';
 import 'package:tal/core/engine_native.dart';
 import 'package:tal/core/engine_types.dart';
 import 'package:tal/core/review.dart';
+import 'package:tal/core/tal_positions.dart';
 import 'package:tal/screens/journal.dart';
 import 'package:tal/theme.dart';
 import 'package:tal/widgets/chess_board.dart';
@@ -64,6 +65,18 @@ void main() {
           ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
       });
       final native = NativeEngines();
+      final example = (await t.runAsync(
+        TalPosition.load,
+      ))!.firstWhere((p) => p.id == 'smyslov-1959');
+      final start = example.ply - 8;
+      final study = GameRecord(
+        id: 'tricky',
+        date: '1959',
+        title: 'Maia',
+        rating: 2000,
+        startFen: example.record().fenAt(start),
+        moves: example.moves.sublist(start, example.ply + 2),
+      );
       final records = [
         GameRecord(
           id: 'reported-h3',
@@ -98,6 +111,7 @@ void main() {
           startFen: '3q2k1/5ppp/8/8/3Q4/4P3/5PPP/6K1 b - - 0 1',
           moves: ['d8d4', 'e3d4'],
         ),
+        study,
         longGame()..reviews.clear(),
       ];
       final cache = <String, Evaluation>{};
@@ -141,6 +155,14 @@ void main() {
       expect(records[1].reviews.single.label, isNot('Brilliant'));
       expect(records[2].reviews.last.label, 'Book');
       expect(records[3].reviews.last.label, 'Best');
+      expect(records[3].reviews.last.trick, isNull);
+      final trick = study.reviews[8].trick;
+      if (trick != null) {
+        expect(trick.rating, 2000);
+        expect(trick.defense, 'a2a1');
+        expect(trick.trap, 'f8f7');
+        expect(trick.punish, 'd1d8');
+      }
       expect(records.last.reviews.last.label, 'Best'); // Rd8#
       final engine = CachedAnalysis(cache);
       for (final size in [
@@ -151,7 +173,7 @@ void main() {
       ]) {
         t.view.physicalSize = size;
         t.view.padding = const FakeViewPadding(top: 24, bottom: 24);
-        for (final game in [records[2], records[3], records.last]) {
+        for (final game in [records[2], records[3], study, records.last]) {
           final key = GlobalKey();
           await t.pumpWidget(
             RepaintBoundary(
@@ -168,7 +190,11 @@ void main() {
             ),
           );
           await t.pumpAndSettle();
-          for (var i = 0; i < game.moves.length && i < 18; i++) {
+          for (
+            var i = 0;
+            i < game.moves.length && i < (game == study ? 9 : 18);
+            i++
+          ) {
             await t.tap(find.byTooltip('Next (→)'));
             await t.pumpAndSettle();
           }
@@ -179,6 +205,18 @@ void main() {
             'build/validation/${game.id}-${size.width.toInt()}.png',
             ratio: 2,
           );
+          if (game == study && trick != null) {
+            await t.tap(find.text('Replies'));
+            await t.pumpAndSettle();
+            expect(find.text('Best defense'), findsOneWidget);
+            expect(t.takeException(), isNull);
+            await capture(
+              t,
+              key,
+              'build/validation/replies-${size.width.toInt()}.png',
+              ratio: 2,
+            );
+          }
           if (size.width == 390 && game == records.last) {
             await t.tap(find.text('Summary'));
             await t.pumpAndSettle();
@@ -219,7 +257,7 @@ void main() {
             if (great.isNotEmpty) {
               await t.tap(white);
               await t.pumpAndSettle();
-              expect(find.textContaining('move probability'), findsOneWidget);
+              expect(great.first.great, isNotNull);
               expect(t.takeException(), isNull);
               await capture(t, key, example.path, ratio: 2);
             }

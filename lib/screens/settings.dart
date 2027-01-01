@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../core/chess.dart';
 import '../core/device.dart';
 import '../core/engine.dart';
 import '../core/store.dart';
@@ -7,7 +8,7 @@ import '../theme.dart';
 import '../widgets/chess_board.dart';
 import 'game.dart' show evaluationModes;
 
-const appVersion = '0.4.1';
+const appVersion = '0.4.2';
 
 class SettingsScreen extends StatelessWidget {
   final AppStore store;
@@ -157,6 +158,27 @@ class SettingsScreen extends StatelessWidget {
               (v) => store.naturalDelay = v,
             ),
             const Divider(),
+            _heading('Game review'),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Your review level'),
+              subtitle: Text(
+                'Estimates how hard replies are for you. Reviews refresh when reopened after a change.',
+                style: TextStyle(fontSize: 12, color: muted),
+              ),
+              trailing: DropdownButton<int>(
+                value: store.reviewRating,
+                menuMaxHeight: 320,
+                onChanged: (value) {
+                  if (value != null) _set(() => store.reviewRating = value);
+                },
+                items: [
+                  for (final rating in maiaRatings)
+                    DropdownMenuItem(value: rating, child: Text('$rating')),
+                ],
+              ),
+            ),
+            const Divider(),
             _heading('Evaluation bar during a game'),
             for (final entry in evaluationModes.entries)
               RadioListTile<String>(
@@ -204,7 +226,7 @@ class SettingsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Maia’s rating guides its predictions. Standard games use Maia. Chess960 uses Stockfish’s strength setting.\n\nBest is Stockfish’s first choice. Great also requires a large drop to the next move and a low probability from Maia 1800. Immediate recaptures are excluded. Brilliant recognizes sound piece sacrifices.',
+              'Maia’s rating guides its predictions. Standard games use Maia. Chess960 uses Stockfish’s strength setting.\n\nGreat marks a critical decision. Brilliant recognizes a sound piece sacrifice. Tricky marks a position where Maia favors replies that Stockfish can punish. The bot uses its own level in review.',
               style: TextStyle(fontSize: 12, height: 1.5, color: muted),
             ),
             const SizedBox(height: 12),

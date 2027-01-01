@@ -70,6 +70,7 @@ class AppStore extends ChangeNotifier {
       premoves = true,
       sounds = true;
   int rating = 1500;
+  int reviewRating = defaultReviewRating;
 
   /// 'system', 'light' or 'dark'.
   String appearance = 'system';
@@ -128,7 +129,7 @@ class AppStore extends ChangeNotifier {
 
     var reviewed = true;
     await open('settings', (j) {
-      reviewed = compatibleReviewVersion(j['reviewVersion']);
+      reviewed = supportsMistakeHistory(j['reviewVersion']);
       _readSettings(j);
     });
     await open('active', (j) {
@@ -195,6 +196,10 @@ class AppStore extends ChangeNotifier {
     premoves = j['premoves'] ?? true;
     sounds = j['sounds'] ?? true;
     rating = j['rating'] ?? 1500;
+    reviewRating =
+        maiaRatings.contains(j['reviewRating'])
+            ? j['reviewRating']
+            : defaultReviewRating;
     appearance = j['appearance'] ?? 'system';
     boardTheme = j['boardTheme'] ?? 'tal';
     pieceSet = j['pieceSet'] ?? 'cburnett';
@@ -212,6 +217,7 @@ class AppStore extends ChangeNotifier {
     'premoves': premoves,
     'sounds': sounds,
     'rating': rating,
+    'reviewRating': reviewRating,
     'appearance': appearance,
     'boardTheme': boardTheme,
     'pieceSet': pieceSet,
@@ -263,6 +269,7 @@ class AppStore extends ChangeNotifier {
         added++;
       } else if (mine != null && game.reviews.length > mine.reviews.length) {
         mine.reviews = game.reviews;
+        mine.reviewRating = game.reviewRating;
       }
     }
     games.sort((a, b) => b.date.compareTo(a.date));
@@ -299,7 +306,7 @@ class AppStore extends ChangeNotifier {
 
   final Map<String, String> _signatures = {};
   String _signature(GameRecord g) =>
-      '${g.moves.length}|${g.result}|${g.ending}|${g.reviews.length}|${g.opening}|${g.moves.lastOrNull}';
+      '${g.moves.length}|${g.result}|${g.ending}|${g.reviews.length}|${g.reviewRating}|${g.opening}|${g.moves.lastOrNull}';
   int _attemptsSaved = -1;
   static String _gameFile(String id) =>
       'games/${id.replaceAll(RegExp('[^A-Za-z0-9_-]'), '_')}';
@@ -424,7 +431,7 @@ class _Snapshot {
   _Snapshot(Map<String, dynamic> j)
     : games = [for (final g in j['games'] as List) GameRecord.fromJson(g)],
       mistakes = [
-        if (compatibleReviewVersion(j['reviewVersion']))
+        if (supportsMistakeHistory(j['reviewVersion']))
           for (final m in j['mistakes'] as List? ?? const [])
             Mistake.fromJson(m),
       ],

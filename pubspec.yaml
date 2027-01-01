@@ -1,7 +1,7 @@
 name: tal
 description: Offline chess training with Maia 3, growing toward creative attacking play inspired by Mikhail Tal.
 publish_to: none
-version: 0.4.1+6
+version: 0.4.2+7
 
 environment:
   sdk: '>=3.7.0 <4.0.0'

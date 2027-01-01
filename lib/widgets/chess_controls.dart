@@ -10,6 +10,7 @@ const reviewLabels = [
   'Brilliant',
   'Great',
   'Best',
+  'Excellent',
   'Good',
   'Inaccuracy',
   'Mistake',
@@ -20,7 +21,9 @@ const reviewSymbols = {
   'Book': '',
   'Brilliant': '!!',
   'Great': '!',
+  'Tricky': '!?',
   'Best': '★',
+  'Excellent': '✓✓',
   'Good': '✓',
   'Inaccuracy': '?!',
   'Mistake': '?',
@@ -34,6 +37,7 @@ Color reviewColor(String label) {
   return switch (label) {
     'Book' => Color(dark ? 0xFFC3A98C : 0xFF7A6550),
     'Brilliant' => Color(dark ? 0xFF3FC3C9 : 0xFF067A80),
+    'Tricky' => Color(dark ? 0xFFC7AAFF : 0xFF7244A8),
     'Great' => Color(dark ? 0xFF7DB5E6 : 0xFF2F6FA8),
     'Inaccuracy' => Color(dark ? 0xFFDDB64A : 0xFF8F6A0A),
     'Mistake' => Color(dark ? 0xFFEB9C55 : 0xFFB35F17),
@@ -45,6 +49,7 @@ Color reviewColor(String label) {
 /// For a badge with white text on the board, the same in both appearances.
 Color reviewBadge(String label) => switch (label) {
   'Brilliant' => const Color(0xFF067A80),
+  'Tricky' => const Color(0xFF7244A8),
   'Great' => const Color(0xFF2F6FA8),
   'Inaccuracy' => const Color(0xFFB07F12),
   'Mistake' => const Color(0xFFC96A1B),
@@ -430,7 +435,8 @@ class _MoveTableState extends State<MoveTable> {
     bool matches(int i) =>
         i >= 0 &&
         i < sans.length &&
-        (widget.filter == null || reviews[i]?.label == widget.filter) &&
+        (widget.filter == null ||
+            reviews[i]?.matches(widget.filter!) == true) &&
         (widget.filterWhite == null ||
             widget.filterWhite == ((i + offset) % 2 == 0));
     _rows = [
@@ -477,6 +483,21 @@ class _MoveTableState extends State<MoveTable> {
                           ),
                         ),
                       ),
+                      if (review?.trick != null)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Tooltip(
+                            message: 'Tricky',
+                            child: Text(
+                              '!?',
+                              style: TextStyle(
+                                color: reviewColor('Tricky'),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ),
                       if (review != null)
                         Tooltip(
                           message: review.label,

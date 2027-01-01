@@ -119,28 +119,23 @@ void main() {
   );
 
   test(
-    'The same engine gap means Best for a natural move and Great for a rare find',
+    'A critical move is Great regardless of how popular Maia thinks it is',
     () async {
       final g = game(moves: ['e2e4', 'c7c5', 'g1f3']);
       final before = gap('c7c5', 'e7e5', second: 400);
-      Future<MoveReview> grade(_Observer e) =>
-          reviewWithDifficulty(e, g, 1, before, score(0, 'g1f3'));
-      for (final policy in [
-        {'c7c5': .98, 'e7e5': .02},
-        {'c7c5': .30, 'e7e5': .70},
-        {for (final m in g.boardAt(1).legal) m: .05},
-        {'e7e5': 1.0},
-        null,
-      ]) {
-        expect((await grade(_Observer(policy))).label, 'Best');
-      }
-      final engine = _Observer({'c7c5': .02, 'e7e5': .98});
-      final r = await grade(engine);
+      final engine = _Observer({'c7c5': .98, 'e7e5': .02});
+      final r = await reviewWithDifficulty(
+        engine,
+        g,
+        1,
+        before,
+        score(0, 'g1f3'),
+      );
       expect(r.label, 'Great');
+      expect(r.great!.reason, 'Only good move');
       expect(r.great!.gap, closeTo(31.35, .1));
       expect(r.great!.alternative, 'e7e5');
-      expect(engine.ratings, [1800]);
-      expect(engine.histories.single, ['e2e4']);
+      expect(engine.histories, isEmpty);
       expect(g.moves, ['e2e4', 'c7c5', 'g1f3']);
       expect(
         MoveReview.fromJson(jsonDecode(jsonEncode(r.toJson()))).great,
@@ -150,7 +145,7 @@ void main() {
   );
 
   test(
-    'A rare move needs consistent, deep evidence and a viable result',
+    'A critical move needs consistent, deep evidence and a viable result',
     () async {
       final engine = _Observer({'e2e4': .02, 'd2d4': .98});
       final g = game(moves: ['e2e4']);
@@ -185,13 +180,52 @@ void main() {
     },
   );
 
+  test(
+    'Winning chances and saves use the position before the opponent erred',
+    () {
+      final g = game(moves: ['e2e4', 'c7c5']);
+      MoveReview reply(int prior, int now, int second) {
+        g.reviews = [
+          reviewMove(g, 0, score(prior, 'd2d4'), score(now, 'c7c5')),
+        ];
+        return reviewMove(
+          g,
+          1,
+          gap('c7c5', 'e7e5', top: now, second: second),
+          score(now, 'g1f3'),
+        );
+      }
+
+      expect(reply(300, 0, 150).great!.reason, 'Saved the position');
+      expect(reply(0, 0, 150).label, 'Best');
+      expect(reply(0, -320, -145).great!.reason, 'Seized a winning chance');
+      expect(reply(-320, -320, -145).label, 'Best');
+      expect(
+        reply(0, -1000, -300).label,
+        'Best',
+        reason: 'Another move wins too',
+      );
+    },
+  );
+
+  test('Simply taking a loose queen is Best, even with a huge gap', () {
+    final g = game(
+      fen: '6k1/5ppp/8/8/3q4/4P3/5PPP/6K1 w - - 0 1',
+      moves: ['e3d4'],
+    );
+    expect(
+      reviewMove(g, 0, gap('e3d4', 'g1f1'), score(0, 'g8f8')).label,
+      'Best',
+    );
+  });
+
   testWidgets(
-    'Opening a saved game regrades only the stale Great, including a gap between cached moves',
+    'Opening a v3 review refreshes old grades and shares adjacent searches',
     (t) async {
       final store = await setup(t, const Size(390, 844));
       final trade = queenTrade();
       final saved = trade.toJson();
-      saved['reviewVersion'] = 2;
+      saved['reviewVersion'] = 3;
       saved['reviews'] = [
         for (var i = 0; i < 3; i++)
           MoveReview(
@@ -206,7 +240,7 @@ void main() {
           ).toJson(),
       ];
       final g = GameRecord.fromJson(saved);
-      expect(g.reviews.map((r) => r.ply), [0, 2]);
+      expect(g.reviews, isEmpty);
       final engine = _Observer();
       await t.pumpWidget(
         MaterialApp(
@@ -215,8 +249,8 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(engine.searched, [1, 2]);
-      expect(g.reviews.map((r) => r.label), ['Good', 'Best', 'Good']);
+      expect(engine.searched, [0, 1, 2, 3]);
+      expect(g.reviews[1].label, 'Best');
       expect(g.reviews.map((r) => r.ply), [0, 1, 2]);
       expect(GameRecord.fromJson(g.toJson()).reviewed, isTrue);
       await t.tap(find.text('Summary'));
@@ -249,7 +283,7 @@ void main() {
   );
 
   testWidgets(
-    'Great shows the prediction and opens the runner-up as a separate line',
+    'Great shows the reason and opens the runner-up as a separate line',
     (t) async {
       final store = await setup(t, const Size(360, 640));
       final g = game(moves: ['e2e4']);
@@ -263,12 +297,7 @@ void main() {
           beforeCp: 0,
           afterCp: 0,
           depth: 16,
-          great: (
-            probability: .02,
-            rating: 1800,
-            alternative: 'd2d4',
-            gap: 31.35,
-          ),
+          great: (reason: 'Only good move', alternative: 'd2d4', gap: 31.35),
         ),
       );
       await t.pumpWidget(
@@ -280,7 +309,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Next (→)'));
       await t.pumpAndSettle();
-      expect(find.textContaining('2% move probability'), findsOneWidget);
+      expect(find.textContaining('Only good move'), findsOneWidget);
       await t.tap(find.textContaining('d4  −31 pts'));
       await t.pumpAndSettle();
       expect(
@@ -295,7 +324,7 @@ void main() {
         t.widget<ChessBoard>(find.byType(ChessBoard)).position.fen,
         g.fenAt(1),
       );
-      expect(find.textContaining('2% move probability'), findsOneWidget);
+      expect(find.textContaining('Only good move'), findsOneWidget);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     },

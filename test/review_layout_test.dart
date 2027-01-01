@@ -196,7 +196,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('Next (→)'));
     await t.pumpAndSettle();
-    expect(find.textContaining('35.2%'), findsOneWidget);
+    expect(find.textContaining('35.2 pts'), findsOneWidget);
     expect(find.textContaining('Try '), findsOneWidget);
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
