@@ -71,7 +71,7 @@ tool/build_macos.sh
 python3 tool/package_dmg.py
 ```
 
-These create `build/distribution/Tal.app` and `build/Tal-0.4.0-arm64.dmg` for **Apple Silicon, macOS 12+**. The local test package is ad-hoc signed, not notarized. Android releases use a personal key; run `tool/setup_android_signing.sh` once to create it and configure Gradle.
+These create `build/distribution/Tal.app` and `build/Tal-0.4.1-arm64.dmg` for **Apple Silicon, macOS 12+**. The local test package is ad-hoc signed, not notarized. Android releases use a personal key; run `tool/setup_android_signing.sh` once to create it and configure Gradle.
 
 Versions up to 0.3.1 were signed with a debug key. `cd android && ./gradlew signUpdate` signs the finished APK with the release key plus the old key's permission to replace it (`build/app/outputs/flutter-apk/tal-update.apk`), so it installs over an existing copy on Android 9 and later and keeps its games. Publish that file, not `app-arm64-v8a-release.apk`. Keep `--split-per-abi`: it adds 2000 to the version code, as in every earlier release, and Android refuses an update with a lower code.
 
@@ -97,7 +97,14 @@ Scores are stored from White's perspective. The mover's loss uses `100 / (1 + ex
 
 Moves in the bundled opening catalogue are labelled **Book**, including transpositions and unnamed intermediate positions. This identifies known theory; it does not declare every gambit objectively equal. The actual engine score remains visible. The deterministic index contains 8,192 moves from 5,579 positions and can be rebuilt after changing the catalogue with `dart run tool/build_opening_book.dart`.
 
-Great and brilliant labels are conservative heuristics, not a replication of commercial platform labels. Great requires the engine best move, depth 16 or greater, and a ≥20-point gap to a second line at the same depth. Brilliant requires a supported minor/major-piece offer, depth 16 or greater before and after, less than one point lost, and a viable position which was not already overwhelmingly winning. The predicted best reply must capture the offered piece and yield at least two pawns of net material after all legal recaptures on that square and the material won by the original move. Routine castling, pawn moves, equal exchanges, unrelated captures and shallow searches cannot receive it. This deliberately misses some creative sacrifices, including declined offers and sacrifices of a different piece. Checkmate takes precedence over all labels.
+**Best** identifies Stockfish's first choice. **Great** highlights a critical move that looks hard to find. Taking back a queen can be essential and still be obvious. Tal excludes immediate recaptures and positions with fewer than three legal moves from Great. For other candidates it checks two things.
+
+- Stockfish must rank the played move first, with a legal second choice at the same depth. Searches before and after the move must both reach depth 16, give the mover at least 35% winning chances and put them at least 20 percentage points above the second choice.
+- Maia 3 must predict the move at 25% or less and prefer another legal move. Both colors use the same 1800 reference, independent of the bot selected. Maia sees only the history before the move. These are model estimates. When Maia is unavailable, including in Chess960, the move stays Best.
+
+Select a Great move to see its predicted probability and the cost of the next best move. Tap the alternative to explore it, then tap Game to return. These thresholds deliberately favor fewer labels and can miss difficult recaptures. On upgrading from 0.4.0 or 0.3.1 Tal rechecks previously awarded Great moves when the game opens. Other grades and existing mistake schedules are retained.
+
+**Brilliant** requires a supported minor/major-piece offer, depth 16 or greater before and after, less than one point lost, and a viable position which was not already overwhelmingly winning. The predicted best reply must capture the offered piece and yield at least two pawns of net material after all legal recaptures on that square and the material won by the original move. Routine castling, pawn moves, equal exchanges, unrelated captures and shallow searches cannot receive it. This deliberately misses some creative sacrifices, including declined offers and sacrifices of a different piece. Checkmate takes precedence over all labels.
 
 Version 0.3.1 invalidates cached reviews and their derived mistake queue so old incorrect labels are not reused. Games, settings and puzzle progress are retained; reviews are recomputed when opened. See [interaction and review changes](docs/interaction-review-0.3.1.md) for the rationale and regression coverage.
 

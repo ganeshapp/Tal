@@ -195,7 +195,7 @@ void main() {
     expect(classifyMove(loss: 10), 'Mistake');
     expect(classifyMove(loss: 20), 'Mistake');
     expect(classifyMove(loss: 20.01), 'Blunder');
-    expect(classifyMove(loss: 0, onlyMove: true), 'Great');
+    expect(classifyMove(loss: 0), 'Best');
     expect(classifyMove(loss: 0, sacrifice: true), 'Brilliant');
   });
   test('SRS uses 1, 3, 7 day intervals and resets failed recall', () {

@@ -7,7 +7,7 @@ import '../theme.dart';
 import '../widgets/chess_board.dart';
 import 'game.dart' show evaluationModes;
 
-const appVersion = '0.4.0';
+const appVersion = '0.4.1';
 
 class SettingsScreen extends StatelessWidget {
   final AppStore store;
@@ -204,7 +204,7 @@ class SettingsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Maia’s rating conditions its human move predictions; it is not a measured account rating. Standard games use Maia. Chess960 uses Stockfish’s strength setting.\n\nMove quality uses Stockfish evaluations. Great and brilliant labels are heuristics, not official chess titles.',
+              'Maia’s rating guides its predictions. Standard games use Maia. Chess960 uses Stockfish’s strength setting.\n\nBest is Stockfish’s first choice. Great also requires a large drop to the next move and a low probability from Maia 1800. Immediate recaptures are excluded. Brilliant recognizes sound piece sacrifices.',
               style: TextStyle(fontSize: 12, height: 1.5, color: muted),
             ),
             const SizedBox(height: 12),

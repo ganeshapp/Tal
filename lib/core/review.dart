@@ -3,6 +3,88 @@ import 'chess.dart';
 import 'engine_types.dart';
 import 'openings.dart';
 
+// Use the same reference for both colors and every opponent level. The
+// selected bot's rating tells us nothing about the player's own strength.
+const greatReferenceRating = 1800;
+
+/// A large gap tells us what it costs to miss a move. Maia estimates how
+/// easy it is to find. Only ask for a prediction on credible candidates.
+Future<MoveReview> reviewWithDifficulty(
+  EngineService engines,
+  GameRecord game,
+  int ply,
+  Evaluation before,
+  Evaluation after,
+) async {
+  final review = reviewMove(game, ply, before, after);
+  if (review.label != 'Best' ||
+      review.played != before.best ||
+      game.chess960 ||
+      game.resultAt(ply + 1) != '*' ||
+      review.depth < 16 ||
+      before.lines.length < 2 ||
+      before.lines.first.moves.firstOrNull != review.played) {
+    return review;
+  }
+
+  // Use the actual preceding capture, including en passant and promotions.
+  // A move to the same square after a quiet move isn't a recapture.
+  if (ply > 0 &&
+      game.moves[ply - 1].substring(2, 4) == review.played.substring(2, 4) &&
+      game.sans[ply - 1].contains('x')) {
+    return review;
+  }
+
+  final second = before.lines[1];
+  final alternative = second.moves.firstOrNull;
+  if (second.depth != before.depth ||
+      alternative == null ||
+      alternative == review.played) {
+    return review;
+  }
+  final sign = game.whiteAt(ply) ? 1 : -1;
+  final top = winningChances(sign * review.beforeCp);
+  final confirmed = winningChances(sign * review.afterCp);
+  final runnerUp = winningChances(sign * second.cp);
+  // Confirm the advantage on both sides of the move. A best move has zero
+  // recorded loss even when a deeper search refutes the original score.
+  final floor = min(top, confirmed);
+  if (floor < 35 || floor - runnerUp < 20) return review;
+
+  final legal = game.boardAt(ply).legal;
+  if (legal.length < 3 || !legal.contains(alternative)) return review;
+  final history = GameRecord(
+    id: game.id,
+    startFen: game.startFen,
+    date: game.date,
+    title: game.title,
+    rating: greatReferenceRating,
+    moves: game.moves.take(ply).toList(),
+  );
+  final Map<String, double> predictions;
+  try {
+    predictions = await engines.predict(history, rating: greatReferenceRating);
+  } catch (_) {
+    // Human difficulty is optional. A model failure must not stop review.
+    return review;
+  }
+  final probability = predictions[review.played];
+  if (probability == null ||
+      !probability.isFinite ||
+      probability < 0 ||
+      probability > .25 ||
+      !legal.any((m) => (predictions[m] ?? 0) > probability)) {
+    return review;
+  }
+  return review.asGreat((
+    rating: greatReferenceRating,
+    probability: probability,
+    alternative: alternative,
+    gap: top - runnerUp,
+  ));
+}
+
+/// Stockfish alone can identify the best move, but cannot award Great.
 MoveReview reviewMove(
   GameRecord game,
   int ply,
@@ -26,13 +108,6 @@ MoveReview reviewMove(
   // Search depth changes can move the evaluation even when the best move is played.
   final loss =
       mating || played == before.best ? 0.0 : max(0.0, beforeWp - afterWp);
-  final second = before.lines.length > 1 ? before.lines[1] : null;
-  final only =
-      played == before.best &&
-      before.depth >= 16 &&
-      second != null &&
-      second.depth == before.depth &&
-      beforeWp - winningChances(sign * second.cp) >= 20;
   final sacrifice =
       !book &&
       !mating &&
@@ -59,7 +134,6 @@ MoveReview reviewMove(
             ? 'Good'
             : classifyMove(
               loss: loss,
-              onlyMove: only,
               sacrifice: sacrifice,
               missedWin: beforeWp >= 80 && afterWp < 60,
             ),

@@ -1,5 +1,5 @@
-// Native review verification and reproducible UI captures, using real Stockfish
-// scores. Run with TAL_ENGINE_DIR set to the built desktop engine directory.
+// Native review verification with Stockfish and Maia. Run with TAL_ENGINE_DIR
+// and TAL_ORT_LIBRARY set as for the native desktop tests.
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -11,6 +11,7 @@ import 'package:tal/core/engine_types.dart';
 import 'package:tal/core/review.dart';
 import 'package:tal/screens/journal.dart';
 import 'package:tal/theme.dart';
+import 'package:tal/widgets/chess_board.dart';
 import '../test/interaction_test.dart' show setup;
 import '../test/review_layout_test.dart' show longGame;
 import 'render_assets_test.dart' show capture;
@@ -39,7 +40,26 @@ void main() {
     'Actual engine grading and phone review screenshots',
     (t) async {
       final store = await setup(t, const Size(390, 844));
+      // Widget tests can settle before the piece bitmaps finish decoding.
+      await t.pumpWidget(const MaterialApp(home: SizedBox()));
+      final context = t.element(find.byType(ScaffoldMessenger));
       await t.runAsync(() async {
+        await Future.wait([
+          for (final piece in BoardStyle.set.assets.values)
+            precacheImage(piece, context),
+        ]);
+        await (FontLoader('Inter')
+          ..addFont(rootBundle.load('assets/fonts/Inter.ttf'))).load();
+        // The board draws coordinates in Roboto, which widget tests replace
+        // with square glyphs. Use the SDK font when available.
+        final roboto = File(
+          '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts/Roboto-Bold.ttf',
+        );
+        await (FontLoader('Roboto')..addFont(
+          roboto.existsSync()
+              ? roboto.readAsBytes().then((b) => ByteData.sublistView(b))
+              : rootBundle.load('assets/fonts/Inter.ttf'),
+        )).load();
         await (FontLoader('MaterialIcons')
           ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
       });
@@ -71,6 +91,13 @@ void main() {
           startFen: initialFen,
           moves: ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'c2c3'],
         ),
+        GameRecord(
+          id: 'queen-trade',
+          date: '2026-11-17',
+          title: 'Maia',
+          startFen: '3q2k1/5ppp/8/8/3Q4/4P3/5PPP/6K1 b - - 0 1',
+          moves: ['d8d4', 'e3d4'],
+        ),
         longGame()..reviews.clear(),
       ];
       final cache = <String, Evaluation>{};
@@ -86,7 +113,8 @@ void main() {
               );
               if (ply > 0) {
                 game.reviews.add(
-                  reviewMove(
+                  await reviewWithDifficulty(
+                    native,
                     game,
                     ply - 1,
                     cache[game.fenAt(ply - 1)]!,
@@ -112,6 +140,8 @@ void main() {
       expect(records[0].reviews.single.label, isNot('Brilliant'));
       expect(records[1].reviews.single.label, isNot('Brilliant'));
       expect(records[2].reviews.last.label, 'Book');
+      expect(records[3].reviews.last.label, 'Best');
+      expect(records.last.reviews.last.label, 'Best'); // Rd8#
       final engine = CachedAnalysis(cache);
       for (final size in [
         const Size(390, 844),
@@ -153,6 +183,45 @@ void main() {
             await t.tap(find.text('Summary'));
             await t.pumpAndSettle();
             await capture(t, key, 'build/validation/summary-390.png', ratio: 2);
+            final great = game.reviews.where(
+              (r) => r.label == 'Great' && game.whiteAt(r.ply),
+            );
+            // Which moves reach the required depth depends on the machine.
+            if (great.isNotEmpty) {
+              final label = find.textContaining('Great');
+              await t.scrollUntilVisible(
+                label,
+                110,
+                scrollable: find.descendant(
+                  of: find.byType(ListView).last,
+                  matching: find.byType(Scrollable),
+                ),
+              );
+              await t.pumpAndSettle();
+              final row =
+                  find.ancestor(of: label, matching: find.byType(Row)).first;
+              final white =
+                  find
+                      .descendant(of: row, matching: find.byType(TextButton))
+                      .first;
+              expect(
+                find.descendant(
+                  of: white,
+                  matching: find.text('${great.length}'),
+                ),
+                findsOneWidget,
+              );
+              await t.tap(white);
+              await t.pumpAndSettle();
+              expect(find.textContaining('move probability'), findsOneWidget);
+              expect(t.takeException(), isNull);
+              await capture(
+                t,
+                key,
+                'build/validation/great-move-390.png',
+                ratio: 2,
+              );
+            }
           }
           await t.pumpWidget(const SizedBox());
           await t.pumpAndSettle();

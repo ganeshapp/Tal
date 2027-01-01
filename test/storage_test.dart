@@ -118,6 +118,24 @@ void main() {
     expectLibrary(await AppStore.load(storage: storage));
   });
 
+  test(
+    'The grading upgrade keeps scheduled mistakes on disk and in backups',
+    () async {
+      final backup = jsonDecode(oldLibrary()) as Map<String, dynamic>;
+      backup['reviewVersion'] = 2;
+      final storage = MemoryStorage();
+      storage.records['settings'] = jsonEncode({'reviewVersion': 2});
+      storage.records['mistakes'] = jsonEncode(backup['mistakes']);
+      final fromDisk = await AppStore.load(storage: storage);
+      final restored = await AppStore.load(storage: MemoryStorage());
+      await restored.restore(jsonEncode(backup));
+      for (final store in [fromDisk, restored]) {
+        expect(store.mistakes.single.id, 'g0:2');
+        expect(store.mistakes.single.due, DateTime(2026, 11, 20));
+      }
+    },
+  );
+
   test('A move over that is interrupted starts again', () async {
     for (final writes in [0, 1, 3, 6]) {
       SharedPreferences.setMockInitialValues({'tal.v2': oldLibrary()});

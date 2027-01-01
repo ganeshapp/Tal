@@ -290,6 +290,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   bool autoplay = false, smallBoard = false;
   int tab = 0, liveVersion = 0, analysisVersion = 0;
   String? error, filter;
+  int? comparisonPly;
   bool? filterWhite;
   Timer? playTimer, debounce;
   Evaluation? live, threat;
@@ -338,6 +339,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     }
     setState(() {
       tree.current = n;
+      if (n.gamePly != null) comparisonPly = null;
       n.parent?.preferredChild = n;
       live = cache[n.fen];
       threat = null;
@@ -506,12 +508,19 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       error = null;
     });
     try {
-      var before = await widget.engines.evaluate(
-        record,
-        ply: record.reviews.length,
-        depth: 16,
-      );
-      for (var i = record.reviews.length; i < record.moves.length; i++) {
+      // An upgrade can leave gaps in an otherwise complete review. Recheck
+      // only those plies, sharing a search between adjacent missing moves.
+      final done = {for (final r in record.reviews) r.ply};
+      Evaluation? previous;
+      for (var i = 0; i < record.moves.length; i++) {
+        if (!mounted || token != analysisVersion) return;
+        if (done.contains(i)) {
+          previous = null;
+          continue;
+        }
+        final before =
+            previous ??
+            await widget.engines.evaluate(record, ply: i, depth: 16);
         if (!mounted || token != analysisVersion) return;
         final after =
             terminalEvaluation(record.position(i + 1)) ??
@@ -519,13 +528,20 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
         if (!mounted || token != analysisVersion) return;
         cache[record.fenAt(i)] = before;
         cache[record.fenAt(i + 1)] = after;
-        final r = reviewMove(record, i, before, after);
-        record.reviews.add(r);
+        final r = await reviewWithDifficulty(
+          widget.engines,
+          record,
+          i,
+          before,
+          after,
+        );
+        if (!mounted || token != analysisVersion) return;
+        record.reviews.insert(i, r);
         widget.store.addMistake(record, r);
         if (node.fen == record.fenAt(i + 1)) live = after;
         setState(() {});
-        if (i % 8 == 7) unawaited(widget.store.save());
-        before = after;
+        if (record.reviews.length % 8 == 0) unawaited(widget.store.save());
+        previous = after;
         await Future<void>.delayed(const Duration(milliseconds: 30));
       }
       await widget.store.save();
@@ -562,11 +578,14 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     _select(parent);
   }
 
-  void _better() {
-    final r = review;
-    if (r == null || r.best == r.played || node.parent == null) return;
-    final next = tree.extend(node.parent!, r.best);
-    if (next != null) _select(next);
+  void _compare(String move) {
+    if (node.parent == null) return;
+    _stopPlay();
+    final next = tree.extend(node.parent!, move);
+    if (next != null) {
+      comparisonPly = node.gamePly;
+      _select(next);
+    }
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent event) {
@@ -587,7 +606,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     } else if (key == LogicalKeyboardKey.keyF) {
       setState(() => flipped = !flipped);
     } else if (key == LogicalKeyboardKey.escape) {
-      _gamePly(cursor);
+      _gamePly(comparisonPly ?? cursor);
     } else {
       return KeyEventResult.ignored;
     }
@@ -957,6 +976,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   );
   Widget _feedback({double height = 48}) {
     final r = review;
+    final great = r?.great;
     String text =
         node.parent == null
             ? 'Starting position'
@@ -998,6 +1018,13 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 11, color: muted),
                   ),
+                if (great != null)
+                  Text(
+                    'Maia ${great.rating} · ${great.probability < .01 ? '<1' : (100 * great.probability).round()}% move probability',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: muted),
+                  ),
                 if (r != null && r.label != 'Book' && r.loss >= 1)
                   Text(
                     '${r.loss.toStringAsFixed(1)}% winning chances lost',
@@ -1008,13 +1035,14 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               ],
             ),
           ),
+          if (great != null && r != null) _compareGreat(r.ply, great),
           if (r != null &&
               r.label != 'Book' &&
               r.label != 'Brilliant' &&
               r.best.isNotEmpty &&
               r.best != r.played)
             TextButton(
-              onPressed: _better,
+              onPressed: () => _compare(r.best),
               child: Text(
                 'Try ${record.boardAt(r.ply).san(r.best)}',
                 style: const TextStyle(fontSize: 12),
@@ -1022,10 +1050,24 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
             ),
           if (node.gamePly == null)
             TextButton(
-              onPressed: () => _gamePly(cursor),
+              onPressed: () => _gamePly(comparisonPly ?? cursor),
               child: const Text('Game', style: TextStyle(fontSize: 12)),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _compareGreat(int ply, GreatEvidence great) {
+    final san = record.boardAt(ply).san(great.alternative);
+    final gap = great.gap.round();
+    return Tooltip(
+      message:
+          'Explore $san, the next best move. It costs $gap percentage points of winning chances.',
+      child: TextButton.icon(
+        onPressed: () => _compare(great.alternative),
+        icon: const Icon(Icons.call_split, size: 16),
+        label: Text('$san  −$gap pts', style: const TextStyle(fontSize: 12)),
       ),
     );
   }
@@ -1187,37 +1229,38 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                 style: TextStyle(fontSize: 12, color: reviewColor(label)),
               ),
             ),
-            for (final white in [true, false])
-              SizedBox(
-                width: 70,
-                child: TextButton(
-                  onPressed: () {
-                    final matches =
-                        record.reviews
-                            .where(
-                              (r) =>
-                                  r.label == label &&
-                                  record.whiteAt(r.ply) == white,
-                            )
-                            .toList();
-                    setState(() {
-                      filter = label;
-                      filterWhite = white;
-                      tab = 0;
-                    });
-                    if (matches.isNotEmpty) _gamePly(matches.first.ply + 1);
-                  },
-                  child: Text(
-                    '${record.reviews.where((r) => r.label == label && record.whiteAt(r.ply) == white).length}',
-                  ),
-                ),
-              ),
+            for (final white in [true, false]) _gradeCount(label, white),
           ],
         ),
       if (error != null)
         Text(error!, style: TextStyle(color: rust, fontSize: 11)),
     ],
   );
+  Widget _gradeCount(String label, bool white) {
+    final matches =
+        record.reviews
+            .where((r) => r.label == label && record.whiteAt(r.ply) == white)
+            .toList();
+    return SizedBox(
+      width: 70,
+      child: TextButton(
+        onPressed:
+            matches.isEmpty
+                ? null
+                : () {
+                  _stopPlay();
+                  setState(() {
+                    filter = label;
+                    filterWhite = white;
+                    tab = 0;
+                  });
+                  _gamePly(matches.first.ply + 1);
+                },
+        child: Text('${matches.length}'),
+      ),
+    );
+  }
+
   Widget _variation() => SizedBox(
     height: 34,
     child: SingleChildScrollView(

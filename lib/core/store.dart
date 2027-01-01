@@ -128,7 +128,7 @@ class AppStore extends ChangeNotifier {
 
     var reviewed = true;
     await open('settings', (j) {
-      reviewed = j['reviewVersion'] == reviewVersion;
+      reviewed = compatibleReviewVersion(j['reviewVersion']);
       _readSettings(j);
     });
     await open('active', (j) {
@@ -424,7 +424,7 @@ class _Snapshot {
   _Snapshot(Map<String, dynamic> j)
     : games = [for (final g in j['games'] as List) GameRecord.fromJson(g)],
       mistakes = [
-        if (j['reviewVersion'] == reviewVersion)
+        if (compatibleReviewVersion(j['reviewVersion']))
           for (final m in j['mistakes'] as List? ?? const [])
             Mistake.fromJson(m),
       ],

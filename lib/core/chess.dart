@@ -233,8 +233,14 @@ double winningChances(int cp) =>
 
 final maiaRatings = List.generate(21, (i) => 600 + i * 100);
 
-// Cached analysis is derived data. Recompute it when the grading rules change.
-const reviewVersion = 2;
+// Version 3 only changes Great. Keep every other grade and the player's
+// spaced-repetition schedule from version 2.
+const reviewVersion = 3;
+bool compatibleReviewVersion(Object? version) =>
+    version == reviewVersion || version == 2;
+
+typedef GreatEvidence =
+    ({int rating, double probability, String alternative, double gap});
 
 class MoveReview {
   final int ply, beforeCp, afterCp, depth;
@@ -242,6 +248,7 @@ class MoveReview {
   final double loss;
   final int? beforeMate, afterMate;
   final String? opening;
+  final GreatEvidence? great;
   const MoveReview({
     required this.ply,
     required this.played,
@@ -254,7 +261,21 @@ class MoveReview {
     this.beforeMate,
     this.afterMate,
     this.opening,
+    this.great,
   });
+  MoveReview asGreat(GreatEvidence evidence) => MoveReview(
+    ply: ply,
+    played: played,
+    best: best,
+    label: 'Great',
+    loss: loss,
+    beforeCp: beforeCp,
+    afterCp: afterCp,
+    depth: depth,
+    beforeMate: beforeMate,
+    afterMate: afterMate,
+    great: evidence,
+  );
   Map<String, dynamic> toJson() => {
     'ply': ply,
     'played': played,
@@ -267,6 +288,13 @@ class MoveReview {
     'beforeMate': beforeMate,
     'afterMate': afterMate,
     'opening': opening,
+    if (great case final evidence?)
+      'great': {
+        'rating': evidence.rating,
+        'probability': evidence.probability,
+        'alternative': evidence.alternative,
+        'gap': evidence.gap,
+      },
   };
   factory MoveReview.fromJson(Map<String, dynamic> j) => MoveReview(
     ply: j['ply'],
@@ -280,12 +308,20 @@ class MoveReview {
     beforeMate: j['beforeMate'],
     afterMate: j['afterMate'],
     opening: j['opening'],
+    great:
+        j['great'] == null
+            ? null
+            : (
+              rating: j['great']['rating'] as int,
+              probability: (j['great']['probability'] as num).toDouble(),
+              alternative: j['great']['alternative'] as String,
+              gap: (j['great']['gap'] as num).toDouble(),
+            ),
   );
 }
 
 String classifyMove({
   required double loss,
-  bool onlyMove = false,
   bool sacrifice = false,
   bool missedWin = false,
 }) {
@@ -293,7 +329,6 @@ String classifyMove({
   if (loss >= 10) return 'Mistake';
   if (loss >= 5) return 'Inaccuracy';
   if (loss < 2 && sacrifice) return 'Brilliant';
-  if (loss < 2 && onlyMove) return 'Great';
   if (loss < 1) return 'Best';
   return 'Good';
 }
@@ -517,9 +552,11 @@ class GameRecord {
     clockBase: j['clockBase'] ?? 0,
     clockIncrement: j['clockIncrement'] ?? 0,
     clocks: List<int>.from(j['clocks'] ?? const []),
-    reviews:
-        (j['reviewVersion'] == reviewVersion ? j['reviews'] as List? ?? [] : [])
-            .map((r) => MoveReview.fromJson(Map<String, dynamic>.from(r)))
-            .toList(),
+    reviews: [
+      if (compatibleReviewVersion(j['reviewVersion']))
+        for (final r in j['reviews'] as List? ?? const [])
+          if (j['reviewVersion'] == reviewVersion || r['label'] != 'Great')
+            MoveReview.fromJson(Map<String, dynamic>.from(r)),
+    ],
   );
 }
