@@ -151,7 +151,7 @@ void main() {
       ]) {
         t.view.physicalSize = size;
         t.view.padding = const FakeViewPadding(top: 24, bottom: 24);
-        for (final game in [records[2], records.last]) {
+        for (final game in [records[2], records[3], records.last]) {
           final key = GlobalKey();
           await t.pumpWidget(
             RepaintBoundary(
@@ -168,7 +168,7 @@ void main() {
             ),
           );
           await t.pumpAndSettle();
-          for (var i = 0; i < (game.id == 'ponziani' ? 5 : 18); i++) {
+          for (var i = 0; i < game.moves.length && i < 18; i++) {
             await t.tap(find.byTooltip('Next (→)'));
             await t.pumpAndSettle();
           }
@@ -179,48 +179,49 @@ void main() {
             'build/validation/${game.id}-${size.width.toInt()}.png',
             ratio: 2,
           );
-          if (size.width == 390 && game.id != 'ponziani') {
+          if (size.width == 390 && game == records.last) {
             await t.tap(find.text('Summary'));
             await t.pumpAndSettle();
-            await capture(t, key, 'build/validation/summary-390.png', ratio: 2);
             final great = game.reviews.where(
               (r) => r.label == 'Great' && game.whiteAt(r.ply),
             );
-            // Which moves reach the required depth depends on the machine.
+            final label = find.textContaining('Great');
+            await t.scrollUntilVisible(
+              label,
+              110,
+              scrollable: find.descendant(
+                of: find.byType(ListView).last,
+                matching: find.byType(Scrollable),
+              ),
+            );
+            await t.pumpAndSettle();
+            final row =
+                find.ancestor(of: label, matching: find.byType(Row)).first;
+            final white =
+                find
+                    .descendant(of: row, matching: find.byType(TextButton))
+                    .first;
+            expect(
+              find.descendant(
+                of: white,
+                matching: find.text('${great.length}'),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              t.widget<TextButton>(white).onPressed != null,
+              great.isNotEmpty,
+            );
+            await capture(t, key, 'build/validation/summary-390.png', ratio: 2);
+            // A fresh search can move a borderline score across the threshold.
+            final example = File('build/validation/great-move-390.png');
+            if (example.existsSync()) example.deleteSync();
             if (great.isNotEmpty) {
-              final label = find.textContaining('Great');
-              await t.scrollUntilVisible(
-                label,
-                110,
-                scrollable: find.descendant(
-                  of: find.byType(ListView).last,
-                  matching: find.byType(Scrollable),
-                ),
-              );
-              await t.pumpAndSettle();
-              final row =
-                  find.ancestor(of: label, matching: find.byType(Row)).first;
-              final white =
-                  find
-                      .descendant(of: row, matching: find.byType(TextButton))
-                      .first;
-              expect(
-                find.descendant(
-                  of: white,
-                  matching: find.text('${great.length}'),
-                ),
-                findsOneWidget,
-              );
               await t.tap(white);
               await t.pumpAndSettle();
               expect(find.textContaining('move probability'), findsOneWidget);
               expect(t.takeException(), isNull);
-              await capture(
-                t,
-                key,
-                'build/validation/great-move-390.png',
-                ratio: 2,
-              );
+              await capture(t, key, example.path, ratio: 2);
             }
           }
           await t.pumpWidget(const SizedBox());
