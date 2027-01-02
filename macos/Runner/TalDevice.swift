@@ -3,7 +3,7 @@ import Cocoa
 import FlutterMacOS
 import UniformTypeIdentifiers
 
-/// Move sounds and the system file panels used for backups. Shared by the
+/// Move sounds and system file panels for backups and exports. Shared by the
 /// Xcode runner and tool/MacRunner.swift.
 final class TalDevice: NSObject {
   private static var shared: TalDevice?
@@ -27,14 +27,20 @@ final class TalDevice: NSObject {
       let name = call.arguments as? String ?? ""
       audio.async { self.play(name) }
       result(nil)
-    case "saveText":
-      let arguments = call.arguments as? [String: String] ?? [:]
+    case "saveFile":
+      guard let arguments = call.arguments as? [String: Any],
+            let bytes = arguments["bytes"] as? FlutterStandardTypedData else {
+        return result(FlutterError(code: "file", message: "Missing file contents.", details: nil))
+      }
       let panel = NSSavePanel()
-      panel.nameFieldStringValue = arguments["name"] ?? "Tal"
+      panel.nameFieldStringValue = arguments["name"] as? String ?? "Tal"
+      if arguments["mime"] as? String == "image/png" {
+        panel.allowedContentTypes = [.png]
+      }
       show(panel) { url in
         guard let url else { return result(false) }
         do {
-          try (arguments["text"] ?? "").write(to: url, atomically: true, encoding: .utf8)
+          try bytes.data.write(to: url, options: .atomic)
           result(true)
         } catch {
           result(FlutterError(code: "file", message: error.localizedDescription, details: nil))

@@ -23,6 +23,25 @@ Evaluation only(int cp, String best, String next) => Evaluation([
 ], best);
 void main() {
   tearDown(() => openingLibrary.load([]));
+  test(
+    '19.dxe5 finishes the queen trade even with a huge margin over Bxc6',
+    () {
+      final g = game(
+        fen: 'r3r1k1/pp1b2pp/2p1pqn1/4Np2/2PP4/1P2Q1P1/P4PBP/R2R2K1 b - - 1 17',
+        moves: ['g6e5', 'e3e5', 'f6e5', 'd4e5'],
+      );
+      expect(g.sans, ['Nxe5', 'Qxe5', 'Qxe5', 'dxe5']);
+      // Depth 16 from the reported position. Ignoring the queen costs a queen.
+      const before = Evaluation([
+        EngineLine(cp: 170, depth: 16, moves: ['d4e5']),
+        EngineLine(cp: -623, depth: 16, moves: ['g2c6']),
+      ], 'd4e5');
+      final grade = reviewMove(g, 3, before, score(155, 'e8d8'));
+      expect(grade.label, 'Best');
+      expect(grade.great, isNull);
+      expect(grade.loss, 0);
+    },
+  );
   test('Reported h3 and castling do not inherit a sacrifice from Bxf3', () {
     for (final example in [
       (

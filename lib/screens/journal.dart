@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import '../core/analysis_tree.dart';
 import '../core/chess.dart';
@@ -281,6 +283,8 @@ class AnalysisScreen extends StatefulWidget {
 
 class _AnalysisScreenState extends State<AnalysisScreen> {
   late AnalysisTree tree;
+  final _boardKey = GlobalKey();
+  bool _saving = false;
   bool running = false,
       flipped = false,
       computer = true,
@@ -379,6 +383,63 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   void _stopPlay() {
     playTimer?.cancel();
     if (mounted) setState(() => autoplay = false);
+  }
+
+  Future<Uint8List> _boardPng() async {
+    final board = _boardKey.currentContext?.findRenderObject();
+    if (board is! RenderRepaintBoundary ||
+        !board.hasSize ||
+        board.size.isEmpty) {
+      throw StateError('Board unavailable');
+    }
+    // Render the board alone at a fixed resolution, even in compact layout.
+    final image = await board.toImage(pixelRatio: 1600 / board.size.width);
+    try {
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) throw StateError('PNG encoding failed');
+      return Uint8List.sublistView(data);
+    } finally {
+      image.dispose();
+    }
+  }
+
+  Future<void> _export({required bool board}) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final format = board ? 'PNG' : 'PGN';
+    try {
+      final stamp = record.date
+          .split('.')
+          .first
+          .replaceFirst('T', '-')
+          .replaceAll(RegExp('[^0-9-]'), '');
+      final name = 'Tal-$stamp';
+      final bool saved;
+      if (board) {
+        final from = node.parent?.fen.split(' ');
+        final move =
+            from == null
+                ? 'start'
+                : '${from[5]}${from[1]}-${node.san.replaceAll(RegExp('[^a-zA-Z0-9-]'), '')}';
+        final bytes = await _boardPng();
+        if (!mounted) return;
+        saved = await Device.saveBytes('$name-$move.png', 'image/png', bytes);
+      } else {
+        // A review branch is ephemeral. Always save the original played game.
+        saved = await Device.saveText(
+          '$name.pgn',
+          'application/x-chess-pgn',
+          '${record.pgn()}\n',
+        );
+      }
+      if (mounted && saved) toast(context, '$format saved');
+    } catch (_) {
+      if (mounted) {
+        toast(context, 'Could not save $format. Try another location.');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   void _togglePlay() {
@@ -701,8 +762,11 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           ),
           PopupMenuButton<String>(
             tooltip: 'Analysis options',
+            onOpened: _stopPlay,
             onSelected: (v) {
-              if (v == 'play') {
+              if (v == 'png' || v == 'pgn') {
+                _export(board: v == 'png');
+              } else if (v == 'play') {
                 _playPosition();
               } else if (v == 'flip') {
                 setState(() => flipped = !flipped);
@@ -714,6 +778,17 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                   const PopupMenuItem(
                     value: 'play',
                     child: Text('Play from this position'),
+                  ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    enabled: !_saving,
+                    value: 'png',
+                    child: const Text('Save board as PNG'),
+                  ),
+                  PopupMenuItem(
+                    enabled: !_saving,
+                    value: 'pgn',
+                    child: const Text('Save game as PGN'),
                   ),
                 ],
           ),
@@ -818,6 +893,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                       child: SizedBox.square(
                         dimension: side,
                         child: ChessBoard(
+                          captureKey: _boardKey,
                           position: pos,
                           onMove: _move,
                           flipped: flipped,

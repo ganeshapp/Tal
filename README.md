@@ -35,6 +35,7 @@ The design principle is to **develop creativity**: encourage exploration and jus
 - Light and dark appearance, seven boards and four piece sets.
 - Review opens immediately. **Pressure** estimates how many people of a rating would go wrong in a position: Maia predicts the replies and Stockfish judges each of them. The board and current move feedback remain visible while browsing moves. The phone layout reserves space for multiple move rows, puts the graph in Summary, and offers a smaller-board toggle for more moves. Navigate with the scrollable move table, graph, keyboard arrows, autoplay or key-move buttons. Category filters show matching rows, with the opponent’s reply retained for context. Inspect both players' move categories, click engine variations, show best/alternative/threat arrows, and explore branches without modifying the played game.
 - **Tricky (!?)** highlights moves that are difficult to defend in practice. In Summary, tap either side’s Tricky count, select a move and choose **Replies** to explore a tempting mistake, the tactical response or the best defense. The original move grade stays visible.
+- In **Review → ⋮**, choose **Save board as PNG** for the position on screen, including the board orientation, highlights and analysis arrows. **Save game as PGN** saves the entire played game, even when exploring a variation. The copy icon puts the same game on the clipboard.
 - Games can be filtered by your color, result, bot rating and opening family. Position-based opening detection recognizes transpositions.
 - 22 suggested lines plus a searchable catalogue of 3,865 named openings, with either color: rehearse or start a game from the opening. Six endgame/conversion drills. A local spaced-repetition queue for analyzed blunders.
 
@@ -72,7 +73,7 @@ tool/build_macos.sh
 python3 tool/package_dmg.py
 ```
 
-These create `build/distribution/Tal.app` and `build/Tal-0.4.2-arm64.dmg` for **Apple Silicon, macOS 12+**. The local test package is ad-hoc signed, not notarized. Android releases use a personal key; run `tool/setup_android_signing.sh` once to create it and configure Gradle.
+These create `build/distribution/Tal.app` and `build/Tal-0.4.3-arm64.dmg` for **Apple Silicon, macOS 12+**. The local test package is ad-hoc signed, not notarized. Android releases use a personal key; run `tool/setup_android_signing.sh` once to create it and configure Gradle.
 
 Versions up to 0.3.1 were signed with a debug key. `cd android && ./gradlew signUpdate` signs the finished APK with the release key plus the old key's permission to replace it (`build/app/outputs/flutter-apk/tal-update.apk`), so it installs over an existing copy on Android 9 and later and keeps its games. Publish that file, not `app-arm64-v8a-release.apk`. Keep `--split-per-abi`: it adds 2000 to the version code, as in every earlier release, and Android refuses an update with a lower code.
 

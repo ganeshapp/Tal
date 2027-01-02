@@ -11,13 +11,13 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
 
-/** Move sounds and the system file picker used for backups. */
+/** Move sounds and the system file picker for backups and game exports. */
 class MainActivity : FlutterActivity() {
     private val sounds = mutableMapOf<String, Int>()
     private var pool: SoundPool? = null
     private val files = Executors.newSingleThreadExecutor()
     private var pending: MethodChannel.Result? = null
-    private var pendingText: String? = null
+    private var pendingBytes: ByteArray? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -32,14 +32,18 @@ class MainActivity : FlutterActivity() {
                         sounds[call.arguments<String>()]?.let { pool?.play(it, 1f, 1f, 1, 0, 1f) }
                         result.success(null)
                     }
-                    "saveText" -> {
-                        pendingText = call.argument<String>("text")
+                    "saveFile" -> {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        if (bytes == null) {
+                            result.error("file", "Missing file contents.", null)
+                            return@setMethodCallHandler
+                        }
                         ask(
                             Intent(Intent.ACTION_CREATE_DOCUMENT)
                                 .addCategory(Intent.CATEGORY_OPENABLE)
                                 .setType(call.argument<String>("mime"))
                                 .putExtra(Intent.EXTRA_TITLE, call.argument<String>("name")),
-                            SAVE, result,
+                            SAVE, result, bytes,
                         )
                     }
                     "openText" -> ask(
@@ -70,18 +74,19 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun ask(intent: Intent, code: Int, result: MethodChannel.Result) {
+    private fun ask(intent: Intent, code: Int, result: MethodChannel.Result, bytes: ByteArray? = null) {
         if (pending != null) {
             result.error("busy", "A file is already being chosen.", null)
             return
         }
         pending = result
+        pendingBytes = bytes
         try {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, code)
         } catch (e: ActivityNotFoundException) {
             pending = null
-            pendingText = null
+            pendingBytes = null
             result.error("unavailable", "This device has no file picker.", null)
         }
     }
@@ -94,9 +99,9 @@ class MainActivity : FlutterActivity() {
             return
         }
         val result = pending ?: return
-        val text = pendingText
+        val bytes = pendingBytes
         pending = null
-        pendingText = null
+        pendingBytes = null
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
             result.success(if (requestCode == SAVE) false else null)
@@ -105,7 +110,7 @@ class MainActivity : FlutterActivity() {
         files.execute {
             val outcome = runCatching<Any?> {
                 if (requestCode == SAVE) {
-                    contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text!!.toByteArray()) }
+                    contentResolver.openOutputStream(uri, "wt")!!.use { it.write(checkNotNull(bytes)) }
                     true
                 } else {
                     contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }

@@ -81,6 +81,9 @@ d.NormalMove? _move(String? uci) =>
 
 class ChessBoard extends StatefulWidget {
   final ChessPosition position;
+
+  /// Optional capture point for the painted board, including its annotations.
+  final GlobalKey? captureKey;
   final bool flipped, interactive, coordinates;
 
   /// The side the person plays, or null when they may move both.
@@ -92,6 +95,7 @@ class ChessBoard extends StatefulWidget {
   final VoidCallback? onCancelPremove;
   const ChessBoard({
     super.key,
+    this.captureKey,
     required this.position,
     this.flipped = false,
     this.interactive = true,
@@ -195,6 +199,7 @@ class _ChessBoardState extends State<ChessBoard> {
               // The labelled squares below replace the unnamed piece images.
               ExcludeSemantics(
                 child: RepaintBoundary(
+                  key: widget.captureKey,
                   child: cg.Chessboard(
                     size: size,
                     orientation: widget.flipped ? d.Side.black : d.Side.white,

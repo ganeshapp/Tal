@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/services.dart';
 
 enum Sound {
@@ -48,11 +49,18 @@ class Device {
   }
 
   /// Asks where to save [text]. False means the person cancelled.
-  static Future<bool> saveText(String name, String mime, String text) async =>
-      await _channel.invokeMethod<bool>('saveText', {
+  static Future<bool> saveText(String name, String mime, String text) =>
+      saveBytes(name, mime, utf8.encode(text));
+
+  static Future<bool> saveBytes(
+    String name,
+    String mime,
+    Uint8List bytes,
+  ) async =>
+      await _channel.invokeMethod<bool>('saveFile', {
         'name': name,
         'mime': mime,
-        'text': text,
+        'bytes': bytes,
       }) ??
       false;
 

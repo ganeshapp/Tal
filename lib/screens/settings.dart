@@ -8,7 +8,7 @@ import '../theme.dart';
 import '../widgets/chess_board.dart';
 import 'game.dart' show evaluationModes;
 
-const appVersion = '0.4.2';
+const appVersion = '0.4.3';
 
 class SettingsScreen extends StatelessWidget {
   final AppStore store;
