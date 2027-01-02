@@ -4,11 +4,11 @@ import '../core/chess.dart';
 import '../core/device.dart';
 import '../core/engine.dart';
 import '../core/store.dart';
+import '../core/updates.dart';
 import '../theme.dart';
+import '../widgets/app_updates.dart';
 import '../widgets/chess_board.dart';
 import 'game.dart' show evaluationModes;
-
-const appVersion = '0.4.3';
 
 class SettingsScreen extends StatelessWidget {
   final AppStore store;
@@ -56,6 +56,20 @@ class SettingsScreen extends StatelessWidget {
             const Text(
               'Settings',
               style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+            ),
+            Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'Tal $appVersion',
+                  style: TextStyle(color: muted, fontSize: 13),
+                ),
+                if (!kIsWeb &&
+                    (defaultTargetPlatform == TargetPlatform.android ||
+                        defaultTargetPlatform == TargetPlatform.macOS))
+                  const CheckForUpdates(),
+              ],
             ),
             _heading('Appearance'),
             Align(
@@ -237,10 +251,6 @@ class SettingsScreen extends StatelessWidget {
                 icon: const Icon(Icons.info_outline, size: 18),
                 label: const Text('Licenses & sources'),
               ),
-            ),
-            Text(
-              'Tal $appVersion',
-              style: TextStyle(color: muted, fontSize: 11),
             ),
           ],
         ),

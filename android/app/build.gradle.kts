@@ -56,6 +56,10 @@ flutter {
     source = "../.."
 }
 
+dependencies {
+    implementation("androidx.core:core:1.15.0")
+}
+
 // Never fall back to a debug-signed or unsigned release.
 gradle.taskGraph.whenReady {
     if (releaseKeystore == null && allTasks.any { it.project == project && it.name == "packageRelease" }) {

@@ -46,6 +46,8 @@ final class TalDevice: NSObject {
           result(FlutterError(code: "file", message: error.localizedDescription, details: nil))
         }
       }
+    case "installUpdate":
+      saveUpdate(call, result)
     case "openText":
       let panel = NSOpenPanel()
       panel.allowsMultipleSelection = false
@@ -60,6 +62,50 @@ final class TalDevice: NSObject {
       }
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  // Keep the running app in place. The user chooses where to save the
+  // verified DMG and Finder handles the normal drag-to-Applications step.
+  private func saveUpdate(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    guard let args = call.arguments as? [String: String],
+          let path = args["path"], let version = args["version"],
+          let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+          let identifier = Bundle.main.bundleIdentifier else {
+      return result(FlutterError(code: "update", message: "Missing download.", details: nil))
+    }
+    let root = cache.appendingPathComponent(identifier).appendingPathComponent("tal-updates")
+    let source = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+    let job = source.deletingLastPathComponent()
+    guard source.lastPathComponent == "Tal-\(version)-arm64.dmg",
+          job.lastPathComponent.hasPrefix("job-"),
+          job.deletingLastPathComponent().path == root.resolvingSymlinksInPath().path else {
+      return result(FlutterError(code: "update", message: "Invalid disk image path.", details: nil))
+    }
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = source.lastPathComponent
+    panel.allowedContentTypes = [UTType(filenameExtension: "dmg") ?? .diskImage]
+    show(panel) { url in
+      guard let url else { return result(false) }
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          let data = try Data(contentsOf: source, options: .mappedIfSafe)
+          try data.write(to: url, options: .atomic)
+          let properties: [String: Any] = [
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload,
+            kLSQuarantineOriginURLKey as String: URL(string: "https://github.com/ganeshapp/Tal/releases")!
+          ]
+          try (url as NSURL).setResourceValue(properties, forKey: .quarantinePropertiesKey)
+          DispatchQueue.main.async {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            result(true)
+          }
+        } catch {
+          DispatchQueue.main.async {
+            result(FlutterError(code: "update", message: error.localizedDescription, details: nil))
+          }
+        }
+      }
     }
   }
 

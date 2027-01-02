@@ -10,6 +10,15 @@ No accounts, social features, ads, telemetry, or runtime model downloads. Built 
 
 Get the installers from the [latest release](https://github.com/ganeshapp/Tal/releases/latest). The Mac DMG supports Apple Silicon and macOS 12+; the Android APK supports ARM64 devices on Android 7+. Both include the engines and training data and work offline after installation.
 
+### Updating Tal
+
+Install 0.4.3 manually once if you have an older version. Then use **Settings → Check for updates** whenever you want to check GitHub for a newer stable release. There are no startup or background checks. GitHub receives a request with the Tal version, without games, puzzle history or settings.
+
+You can read the changes and see the download size before deciding. Tal checks the downloaded file’s size and SHA-256 against the release before handing it to the operating system.
+
+- **Android** — If prompted, allow installs from Tal and return to the app. Tap **Download and update**, then confirm the update in Android. Tal checks that the APK matches its app ID, release version and installed signing certificate and has a higher build number. Keep the existing app installed to retain your games.
+- **macOS** — Choose **Download DMG** and a save location. Open the disk image from Finder, quit Tal and drag the new app into Applications.
+
 ## Roadmap: learn to play with imagination
 
 The final goal is an offline trainer for **attacking and creative chess in the spirit of Mikhail Tal**. Success should mean that you notice possibilities, build attacks and make purposeful practical decisions over the board. Matching an engine's first choice is only one piece of feedback.
@@ -74,6 +83,8 @@ python3 tool/package_dmg.py
 ```
 
 These create `build/distribution/Tal.app` and `build/Tal-0.4.3-arm64.dmg` for **Apple Silicon, macOS 12+**. The local test package is ad-hoc signed, not notarized. Android releases use a personal key; run `tool/setup_android_signing.sh` once to create it and configure Gradle.
+
+For the updater, increment both the public version and build number in `pubspec.yaml` and match `appVersion` in `lib/core/updates.dart`. Publish stable tags as `vX.Y.Z` with `Tal-X.Y.Z-android-arm64.apk` and `Tal-X.Y.Z-arm64.dmg`. The updater uses the SHA-256 digest GitHub supplies for each uploaded asset.
 
 Versions up to 0.3.1 were signed with a debug key. `cd android && ./gradlew signUpdate` signs the finished APK with the release key plus the old key's permission to replace it (`build/app/outputs/flutter-apk/tal-update.apk`), so it installs over an existing copy on Android 9 and later and keeps its games. Publish that file, not `app-arm64-v8a-release.apk`. Keep `--split-per-abi`: it adds 2000 to the version code, as in every earlier release, and Android refuses an update with a lower code.
 

@@ -33,6 +33,10 @@ void main() {
       for (final label in ['Practice', 'Games', 'Settings', 'Play']) {
         await tester.tap(find.text(label).last);
         await tester.pumpAndSettle();
+        if (label == 'Settings') {
+          expect(find.text('Check for updates'), findsOneWidget);
+          expect(find.text('Checking GitHub…'), findsNothing);
+        }
         expect(tester.takeException(), isNull, reason: label);
       }
     });

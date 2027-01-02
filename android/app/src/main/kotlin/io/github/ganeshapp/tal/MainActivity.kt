@@ -16,14 +16,17 @@ class MainActivity : FlutterActivity() {
     private val sounds = mutableMapOf<String, Int>()
     private var pool: SoundPool? = null
     private val files = Executors.newSingleThreadExecutor()
+    private val updater = TalUpdater(this, files)
     private var pending: MethodChannel.Result? = null
     private var pendingBytes: ByteArray? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        updater.removeInstalledApk()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tal/device")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "canInstallUpdate", "allowUpdates", "installUpdate" -> updater.handle(call, result)
                     "loadSounds" -> {
                         loadSounds(call.arguments<List<String>>() ?: emptyList())
                         result.success(null)
@@ -93,6 +96,7 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (updater.onResult(requestCode, resultCode)) return
         if (requestCode != SAVE && requestCode != OPEN) {
             @Suppress("DEPRECATION")
             super.onActivityResult(requestCode, resultCode, data)
